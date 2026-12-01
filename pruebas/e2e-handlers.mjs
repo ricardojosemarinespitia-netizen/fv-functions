@@ -68,7 +68,7 @@ try {
   // 1) Firma: Brisa x1 + Candelabro Arco x2, domicilio, con FV15 (no acumula en BF)
   const ref = "FV-1795000000000-ABCDE";
   const j = await (await sign(req("wompi-sign", { ref, items: [{ id: "lampara-caribe-brisa", qty: 1 }, { id: "candelabro-arco", qty: 2 }], deliveryMethod: "domicilio", discountCode: "FV15-ABC1234" }))).json();
-  assert.equal(j.resumen.subtotal, 420750); assert.equal(j.resumen.descuento, 0); assert.equal(j.amountInCents, 46282500);
+  assert.equal(j.resumen.subtotal, 454750); assert.equal(j.resumen.descuento, 0); assert.equal(j.amountInCents, 50022500);
 
   // 2) Guardado con el carrito del navegador (precios de lista viejos a propósito)
   const s = await save(req("save-pending", {
@@ -83,7 +83,7 @@ try {
   const rc = await correo(req("enviar-correo", { tipo: "pedido", datos: { ref, fullName: "Ana Prueba", email: "ana@example.com", paymentMethod: "pse", deliveryMethod: "domicilio", total: 5, subtotal: 5, cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "x", price: 1 }] } }));
   assert.equal(rc.status, 200, await rc.clone().text());
   assert.equal(resend.length, 2);
-  assert.ok(resend.every((c) => c.cuerpo.html.includes("$462.825")), "total del servidor");
+  assert.ok(resend.every((c) => c.cuerpo.html.includes("$500.225")), "total del servidor");
   assert.ok(resend.some((c) => c.cuerpo.to[0] === "avisos@felipevergel.com") && resend.some((c) => c.cuerpo.to[0] === "ana@example.com"));
   // misma referencia con el correo de otra persona -> 403
   const ajeno = await correo(req("enviar-correo", { tipo: "pedido", datos: { ref, fullName: "X", email: "otra@example.com", paymentMethod: "pse", cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "x", price: 1 }] } }));
@@ -91,16 +91,16 @@ try {
 
   // 4) Webhook con evento firmado APPROVED -> correos "pago confirmado" con línea Black Friday
   resend.length = 0;
-  const data = { transaction: { id: "tx-1", status: "APPROVED", reference: ref, amount_in_cents: 46282500 } };
+  const data = { transaction: { id: "tx-1", status: "APPROVED", reference: ref, amount_in_cents: 50022500 } };
   const props = ["transaction.id", "transaction.status", "transaction.amount_in_cents"];
   const ts = 1795000000;
-  const checksum = crypto.createHash("sha256").update("tx-1APPROVED46282500" + ts + "eventos_de_prueba").digest("hex");
+  const checksum = crypto.createHash("sha256").update("tx-1APPROVED50022500" + ts + "eventos_de_prueba").digest("hex");
   const rh = await hook(new Request("https://x/.netlify/functions/wompi-webhook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: "transaction.updated", data, timestamp: ts, signature: { properties: props, checksum } }) }));
   assert.equal(rh.status, 200, await rh.clone().text());
   assert.equal(resend.length, 2);
   const felipe = resend.find((c) => c.cuerpo.to[0] === "avisos@felipevergel.com");
-  assert.equal(felipe.cuerpo.subject, `Nuevo pedido (pago confirmado) · ${ref} · $462.825`);
-  assert.ok(felipe.cuerpo.html.includes("Black Friday 15 %") && felipe.cuerpo.html.includes("ahorro $74.250"));
+  assert.equal(felipe.cuerpo.subject, `Nuevo pedido (pago confirmado) · ${ref} · $500.225`);
+  assert.ok(felipe.cuerpo.html.includes("Black Friday 15 %") && felipe.cuerpo.html.includes("ahorro $80.250"));
   assert.equal(felipe.headers["Idempotency-Key"], `pedido-${ref}-felipe`);
   // segunda entrega del mismo evento: idempotente, no reenvía
   resend.length = 0;
@@ -206,7 +206,7 @@ try {
   const pedidosDb = SB.db.pedidos.map((p) => p.referencia).sort();
   assert.deepEqual(pedidosDb, [ref, refV2, refC1].sort(), "solo los pagos APROBADOS quedan en pedidos");
   const pAna = SB.db.pedidos.find((p) => p.referencia === ref);
-  assert.equal(pAna.total, 462825); assert.equal(pAna.wompi_tx_id, "tx-1"); assert.equal(pAna.origen, "webhook");
+  assert.equal(pAna.total, 500225); assert.equal(pAna.wompi_tx_id, "tx-1"); assert.equal(pAna.origen, "webhook");
   assert.equal(SB.db.pedidos_items.filter((i) => i.pedido_id === pAna.id).length, 2);
   const cV = SB.db.codigos_descuento.find((c) => c.codigo === COD);
   assert.equal(cV.usado, true); assert.equal(cV.referencia_pedido, refV2);
