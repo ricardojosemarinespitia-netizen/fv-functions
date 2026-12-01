@@ -41,7 +41,7 @@ try {
   process.env.RESEND_API_KEY = "re_falsa_de_prueba";
   process.env.EMAIL_FELIPE = "avisos@felipevergel.com";
   process.env.RESEND_FROM = "Felipe Vergel <pedidos@felipevergel.com>";
-  process.env.BLACK_FRIDAY_ACTIVO = "1"; delete process.env.RESEND_DRY_RUN; delete process.env.VIP_HASTA;
+  process.env.BLACK_FRIDAY_ACTIVO = "1"; process.env.BLACK_FRIDAY_HASTA = "2099-12-31T00:00:00-05:00"; delete process.env.RESEND_DRY_RUN; delete process.env.VIP_HASTA;
   // Pasos 1-5: Black Friday YA iniciado (inicio simulado en el pasado).
   process.env.BLACK_FRIDAY_DESDE = "2026-01-01T00:00:00-05:00";
 
@@ -192,7 +192,7 @@ try {
   assert.equal(await verC2(), "vencido");
   const s7 = await (await sign(req("wompi-sign", { ref: "FV-1795000000054-CIRFIN", items: [{ id: "lampara-caribe-brisa", qty: 1 }], deliveryMethod: "bucaramanga", discountCode: jc2.codigo }))).json();
   assert.equal(s7.resumen.descuento, 0);
-  delete process.env.BLACK_FRIDAY_HASTA;
+  process.env.BLACK_FRIDAY_HASTA = "2099-12-31T00:00:00-05:00";
   // 7f) Correo de pedido por WhatsApp con FV20 válido: el 20 % sale en el correo
   resend.length = 0;
   const waV = await correo(req("enviar-correo", { tipo: "pedido", datos: { ref: "FV-1795000000025-WAVIP", fullName: "Post", email: "post@example.com", paymentMethod: "whatsapp", deliveryMethod: "bucaramanga", discountCode: jv2.codigo, total: 239200, subtotal: 299000, cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "Lámpara Caribe Brisa", color: "Azul", price: 254150 }] } }));
