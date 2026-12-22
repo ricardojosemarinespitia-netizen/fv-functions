@@ -632,14 +632,6 @@ function correoVipCliente(c) {
     : esFV10
     ? `Escríbelo en "¿Tienes un código de descuento?" al pagar. No se suma a otros descuentos.`
     : `Escríbelo en "¿Tienes un código de descuento?" al pagar. No se suma a otros descuentos: si Black Friday está activo, tu 20 % reemplaza el 15 %.`;
-  const cuerpo =
-    `<p style="font-family:${SANS};font-size:15px;line-height:1.8;color:${C.texto};margin:0 0 24px;">Este es tu código personal para comprar cualquier pieza de la tienda con ${pct}&nbsp;% de descuento sobre el precio de lista:</p>` +
-    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 20px;"><tr><td align="center" style="border:2px dashed ${C.rosa};border-radius:16px;background:rgba(243,207,179,0.08);padding:20px 38px;">` +
-    `<div style="font-family:${SANS};font-size:10px;letter-spacing:3px;text-transform:uppercase;color:${C.terracota};font-weight:700;margin-bottom:8px;">Código personal &middot; ${pct}&nbsp;%</div>` +
-    `<div style="font-family:${SANS};font-size:28px;letter-spacing:6px;font-weight:700;color:${C.crema};">${esc(c.codigo)}</div>` +
-    `<div style="font-family:${SANS};font-size:11px;color:${C.rosa};margin-top:8px;">Un solo uso &middot; Se gasta cuando tu pago es aprobado</div></td></tr></table>` +
-    `<p style="font-family:${SANS};font-size:13px;line-height:1.7;color:${C.suave};margin:0;">${nota}` +
-    (c.hasta ? ` Vale hasta el ${esc(c.hastaTexto || c.hasta)}.` : "") + `</p>`;
   const texto =
     `Hola ${c.nombre},
 
@@ -655,24 +647,45 @@ Ver catálogo: ${SITIO}/#catalogo
 
 Felipe Vergel · Arte en Vidrio
 `;
-  return { rol: "cliente", to: c.email, subject: asunto, html: envoltura({ asunto, nombre: c.nombre, cuerpo }), text: texto };
+  const nombre = esc(primerNombre(c.nombre));
+  const caja =
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 20px;"><tr><td align="center" style="border:2px dashed ${C.rosa};border-radius:16px;background-color:${P2};padding:24px 40px;">` +
+    `<div style="font-family:${SANS};font-size:11px;letter-spacing:3px;text-transform:uppercase;color:${C.terracota};font-weight:700;margin-bottom:10px;">C&oacute;digo personal &middot; ${pct}&nbsp;%</div>` +
+    `<div style="font-family:${SANS};font-size:30px;letter-spacing:6px;font-weight:700;color:${C.crema};">${esc(c.codigo)}</div>` +
+    `<div style="font-family:${SANS};font-size:13px;color:${C.rosa};margin-top:10px;">Un solo uso &middot; Se gasta cuando tu pago es aprobado</div></td></tr></table>` +
+    `<p style="font-family:${SANS};font-size:14px;line-height:1.7;color:${C.suave};margin:0;">${nota}` +
+    (c.hasta ? ` Vale hasta el ${esc(c.hastaTexto || c.hasta)}.` : "") + `</p>`;
+  const html = disenar({
+    asunto, cab: CORREOS_IMG + "cab-bienvenida.jpg" + V_IMG, alt: "Florero Tríptico, vidrio hecho a mano por Felipe Vergel",
+    eyebrow: "BIENVENIDA AL C&Iacute;RCULO", saludo: nombre ? `${nombre}, ya eres parte de esto` : "Ya eres parte de esto",
+    intro: `Aqu&iacute; cada pieza nace del fuego, se enfr&iacute;a despacito y se pule a mano. Este es tu c&oacute;digo personal para comprar cualquier pieza con <b style="color:${C.crema};">${pct}&nbsp;% de descuento</b> sobre el precio de lista:`,
+    extra: caja,
+    cierre: "&ldquo;El vidrio tiene luz propia. Yo solo ayudo a que salga.&rdquo;",
+    botones: [["QUIERO VER EL CAT&Aacute;LOGO", SITIO + "/#catalogo"]],
+    pie: "Recibes este correo porque pediste tu c&oacute;digo en felipevergel.com. Si no quieres recibir m&aacute;s correos, responde este mensaje."
+  });
+  return { rol: "cliente", to: c.email, subject: asunto, html, text: texto };
 }
 
 function correoVipFelipe(c) {
   const esFV10 = c.tipo === "FV10" || /^FV10-/.test(c.codigo || "");
   const etiqueta = esFV10 ? "Nuevo código del Círculo (10 %)" : c.soloBF ? "Nuevo código Black Friday del Círculo (20 %)" : "Nuevo código VIP";
   const asunto = `${etiqueta} · ${c.nombre}`;
-  const cuerpo =
-    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%">` +
-    filaDato("Nombre", esc(c.nombre)) + filaDato("Correo", esc(c.email)) + filaDato("Código", esc(c.codigo)) + filaDato("Descuento", esFV10 ? "10 %" : "20 %") +
-    filaDato("Desde", c.origen === "circulo" ? "Ventana del Círculo" : "Enlace /vip") + `</table>`;
   const texto = `${etiqueta} (${c.origen === "circulo" ? "Círculo" : "/vip"}).
 Nombre: ${c.nombre}
 Correo: ${c.email}
 Código: ${c.codigo}
 Descuento: ${esFV10 ? "10 %" : "20 %"}
 `;
-  return { rol: "felipe", to: null, subject: asunto, html: envoltura({ asunto, nombre: "Felipe", saludo: false, cta: false, cuerpo }), text: texto, replyToCliente: c.email };
+  const filas = filas2([["Nombre", esc(c.nombre)], ["Correo", esc(c.email)], ["C&oacute;digo", esc(c.codigo)], ["Descuento", esFV10 ? "10 %" : "20 %"], ["Desde", c.origen === "circulo" ? "Ventana del Círculo" : "Enlace /vip"]]);
+  const html = disenar({
+    asunto, cab: CORREOS_IMG + "cab-registro.jpg" + V_IMG, alt: "Lámpara Caribe Brisa, vidrio hecho a mano",
+    eyebrow: "NUEVO EN EL C&Iacute;RCULO", saludo: "&iexcl;Buenas noticias, Felipe!",
+    intro: `<b style="color:${C.crema};">${esc(c.nombre)}</b> pidi&oacute; su c&oacute;digo y ya lo recibi&oacute; por correo. Una persona m&aacute;s que quiere ver tu trabajo.`,
+    filas, botones: [["RESPONDER AL SUSCRIPTOR", "mailto:" + esc(c.email)]], firma: false,
+    pie: "Aviso interno para Felipe Vergel."
+  });
+  return { rol: "felipe", to: null, subject: asunto, html, text: texto, replyToCliente: c.email };
 }
 
 /** Arma los correos de un tipo. Los datos ya deben venir validados/limpios. */
