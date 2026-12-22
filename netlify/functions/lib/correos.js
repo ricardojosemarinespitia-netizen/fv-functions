@@ -699,16 +699,26 @@ export function construirCorreos(tipo, datos, opts = {}) {
 // ───────────────────────────── envío (Resend) ─────────────────────────────
 
 /** Cuerpo exacto que se manda a la API de Resend (lo devuelve también el modo de prueba). */
-export function cuerpoResend(correo, { from, emailFelipe }) {
+export function cuerpoResend(correo, { from, emailFelipe, sinFoto = false }) {
   // EMAIL_FELIPE puede traer varias direcciones separadas por coma (el aviso llega a todas).
   const avisos = String(emailFelipe || "").split(/[,;\s]+/).filter((d) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d));
   const principal = avisos[0] || emailFelipe;
   const para = correo.rol === "felipe" ? (avisos.length ? avisos : [emailFelipe]) : [correo.to];
+  // La foto de la cabecera viaja DENTRO del correo (adjunto en línea): se ve apenas se abre,
+  // sin esperar a que el programa de correo la descargue de la web. Resend la toma de esa URL al enviar.
+  let html = correo.html;
+  let attachments = null;
+  const foto = sinFoto ? null : /src="(https:\/\/felipevergel\.com\/correos\/[a-z0-9-]+\.jpg(?:\?v=\d+)?)"/.exec(html);
+  if (foto) {
+    attachments = [{ path: foto[1], filename: "felipe-vergel.jpg", content_id: "cabecera" }];
+    html = html.replace(foto[0], 'src="cid:cabecera"');
+  }
   return {
     from,
     to: para,
     subject: correo.subject,
-    html: correo.html,
+    html,
+    ...(attachments ? { attachments } : {}),
     text: correo.text,
     // Al cliente le responde Felipe; a Felipe le responde el cliente.
     reply_to: correo.rol === "felipe" ? correo.replyToCliente || principal : principal
@@ -716,9 +726,9 @@ export function cuerpoResend(correo, { from, emailFelipe }) {
 }
 
 /** Un correo a la API REST de Resend. Lanza error si falla; nunca imprime la clave. */
-export async function enviarResend(correo, { fetchFn = fetch, apiKey, from, emailFelipe, idempotencyKey, timeoutMs = 8000 } = {}) {
+export async function enviarResend(correo, { fetchFn = fetch, apiKey, from, emailFelipe, idempotencyKey, timeoutMs = 8000, sinFoto = false } = {}) {
   if (!apiKey) throw new Error("falta RESEND_API_KEY");
-  const cuerpo = cuerpoResend(correo, { from, emailFelipe });
+  const cuerpo = cuerpoResend(correo, { from, emailFelipe, sinFoto });
   const headers = { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" };
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   const ctl = new AbortController();
@@ -727,6 +737,11 @@ export async function enviarResend(correo, { fetchFn = fetch, apiKey, from, emai
     const r = await fetchFn(RESEND_URL, { method: "POST", headers, body: JSON.stringify(cuerpo), signal: ctl.signal });
     // 409 con Idempotency-Key = ese mismo correo ya salió (navegador + webhook): no es error.
     if (r.status === 409 && idempotencyKey) return { duplicado: true };
+    // Si Resend rechaza el correo con la foto adjunta, sale igual con la foto enlazada: nunca se pierde el correo.
+    if (!r.ok && cuerpo.attachments && (r.status === 400 || r.status === 413 || r.status === 422)) {
+      console.error("correos: Resend rechazó la foto adjunta (" + r.status + "); se envía con la foto enlazada");
+      return await enviarResend(correo, { fetchFn, apiKey, from, emailFelipe, idempotencyKey: idempotencyKey ? idempotencyKey + "-sf" : undefined, timeoutMs, sinFoto: true });
+    }
     if (!r.ok) {
       let detalle = "";
       try { detalle = (await r.text()).slice(0, 300); } catch { /* nada */ }

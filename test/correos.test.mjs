@@ -83,7 +83,10 @@ await prueba("pedido válido: 2 correos a Resend con cuerpo, asunto, destinatari
     assert.equal(l.headers.Authorization, "Bearer " + CLAVE_FALSA);
     assert.equal(l.cuerpo.from, FROM_DEFECTO);
     assert.equal(l.cuerpo.to.length, 1);
-    assert.ok(l.cuerpo.html.includes("https://felipevergel.com/correos/cab-"), "cabecera con la foto de la pieza");
+    assert.ok(l.cuerpo.html.includes('src="cid:cabecera"'), "la foto va dentro del correo");
+    assert.equal(l.cuerpo.attachments.length, 1);
+    assert.equal(l.cuerpo.attachments[0].content_id, "cabecera");
+    assert.ok(l.cuerpo.attachments[0].path.startsWith("https://felipevergel.com/correos/cab-"), "foto de la pieza");
     assert.ok(l.cuerpo.text.length > 50);
   }
   const felipe = f.llamadas.find((l) => l.cuerpo.to[0] === EMAIL_FELIPE_DEFECTO);
