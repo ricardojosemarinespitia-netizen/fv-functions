@@ -83,7 +83,7 @@ await prueba("pedido válido: 2 correos a Resend con cuerpo, asunto, destinatari
     assert.equal(l.headers.Authorization, "Bearer " + CLAVE_FALSA);
     assert.equal(l.cuerpo.from, FROM_DEFECTO);
     assert.equal(l.cuerpo.to.length, 1);
-    assert.ok(l.cuerpo.html.includes("https://felipevergel.com/img/logo/logo_blanco.png"));
+    assert.ok(l.cuerpo.html.includes("https://felipevergel.com/correos/cab-"), "cabecera con la foto de la pieza");
     assert.ok(l.cuerpo.text.length > 50);
   }
   const felipe = f.llamadas.find((l) => l.cuerpo.to[0] === EMAIL_FELIPE_DEFECTO);
@@ -475,7 +475,7 @@ await prueba("DRY_RUN: igual valida origen, datos y escapa HTML", async () => {
   const d = pedidoBase(); d.fullName = "<img src=x onerror=alert(1)>";
   const r = await procesarSolicitud(solicitud({ tipo: "pedido", datos: d }), { env: ENV_DRY, fetchFn: sinRed });
   assert.equal(r.status, 200);
-  assert.ok(r.body.correos.every((x) => !x.html.includes("<img src=x") && x.html.includes("&lt;img src=x")));
+  assert.ok(r.body.correos.every((x) => !x.html.includes("<img src=x") && x.html.includes("&lt;img")));
   const mal = await procesarSolicitud(solicitud({ tipo: "pedido", datos: { ...pedidoBase(), bcc: "x@y.co" } }), { env: ENV_DRY, fetchFn: sinRed });
   assert.equal(mal.status, 400);
 });

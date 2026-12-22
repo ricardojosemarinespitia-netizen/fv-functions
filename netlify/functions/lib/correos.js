@@ -37,6 +37,7 @@
 //      por destinatario y global.
 // ============================================================
 import { CATALOGO, recalcularTotal, configBlackFriday, RE_CODIGO_VIP, RE_CODIGO_CIRCULO } from "./catalogo-precios.js";
+import { CABECERAS } from "./correos-cabeceras.js";
 
 export const ORIGENES_OK = ["https://felipevergel.com", "https://www.felipevergel.com"];
 
@@ -416,29 +417,89 @@ function datosDerivados(p, opts) {
   };
 }
 
+// ───────────── Diseño nuevo (dic-2026): cabecera con la foto de la pieza difuminada ─────────────
+//  Las cabeceras son imágenes ya hechas (carpeta /correos/ del sitio): una por pieza y color,
+//  más una de bienvenida y una de registro. Cuáles existen lo dice correos-cabeceras.js
+//  (generado junto con las imágenes). Si no existe la de una pieza se usa la genérica.
+const CORREOS_IMG = SITIO + "/correos/";
+const V_IMG = "?v=1";
+const P2 = "#4a2630"; // panel un poco más claro que el fondo
+const BORDE = "#6b3944";
+
+function slugColor(t) {
+  return String(t == null ? "" : t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** URL de la cabecera de compra/venta para la primera pieza del pedido. */
+export function urlCabecera(tipo, item) {
+  const id = item && typeof item.id === "string" ? item.id : "";
+  const colores = Object.prototype.hasOwnProperty.call(CABECERAS, id) ? CABECERAS[id] : null;
+  if (!colores) return `${CORREOS_IMG}cab-${tipo}-generico.jpg${V_IMG}`;
+  const s = slugColor(item.color);
+  const clave = s && colores.includes(s) ? `${id}-${s}` : id;
+  return `${CORREOS_IMG}cab-${tipo}-${clave}.jpg${V_IMG}`;
+}
+
+const primerNombre = (n) => linea(n, 60).split(" ")[0] || "";
+
+function boton2(texto, url) {
+  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${C.terracota}" style="background-color:${C.terracota};border-radius:2px;"><a href="${url}" style="display:inline-block;padding:21px 44px;font-family:${SANS};font-size:15px;font-weight:bold;letter-spacing:3px;text-decoration:none;color:#ffffff;">${texto}</a></td></tr></table>`;
+}
+
+function filas2(rows) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">` +
+    rows.filter(Boolean).map(([k, v]) => `<tr><td valign="top" style="padding:14px 0;border-bottom:1px solid ${BORDE};font-family:${SANS};color:${C.rosa};font-size:12px;letter-spacing:2px;text-transform:uppercase;">${k}</td><td align="right" valign="top" style="padding:14px 0 14px 16px;border-bottom:1px solid ${BORDE};font-family:${SANS};font-size:17px;color:${C.crema};line-height:1.5;">${v}</td></tr>`).join("") +
+    `</table>`;
+}
+
+function tarjetaPieza(i) {
+  const detalle = [i.color ? esc(i.color) : "", `${esc(i.qty)} &times; ${fmt(i.price)}`, i.sku ? esc(i.sku) : ""].filter(Boolean).join(" &middot; ");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${P2}" style="background-color:${P2};border-left:5px solid ${C.terracota};margin-bottom:12px;"><tr><td align="left" style="padding:20px 24px;"><div style="font-family:${SERIF};font-style:italic;font-size:30px;line-height:1.1;color:${C.crema};">${esc(i.name)}</div><div style="font-family:${SANS};font-size:14px;letter-spacing:1.5px;color:#E7A486;padding-top:8px;text-transform:uppercase;">${detalle}</div></td></tr></table>`;
+}
+
+/** Arma un correo completo con el diseño nuevo. Todo lo que entra ya viene escapado. */
+function disenar({ asunto, cab, alt, eyebrow, saludo, intro, piezas = "", filas = "", extra = "", cierre = "", botones = [], firma = true, pie }) {
+  const td = (c, st, bg = C.fondo) => `<tr><td align="center" bgcolor="${bg}" style="background-color:${bg};${st}">${c}</td></tr>`;
+  let c = "";
+  c += td(eyebrow, `padding:38px 40px 0;font-family:${SANS};font-size:12px;font-weight:bold;letter-spacing:5px;color:${C.terracota};`);
+  c += td(saludo, `padding:14px 40px 6px;font-family:${SERIF};font-style:italic;font-size:40px;line-height:1.12;color:${C.crema};`);
+  c += td(intro, `padding:12px 46px 30px;font-family:${SANS};color:${C.rosa};font-size:19px;line-height:1.75;`);
+  if (piezas) c += td(piezas, "padding:0 40px 14px;");
+  if (filas) c += td(filas, "padding:6px 40px 30px;");
+  if (extra) c += td(extra, "padding:0 40px 30px;");
+  if (cierre) c += td(cierre, `padding:2px 52px 34px;font-family:${SERIF};font-style:italic;font-size:26px;line-height:1.35;color:${C.crema};`);
+  if (botones.length) c += td(botones.map(([t, u]) => `<span style="display:block;padding-bottom:14px;">${boton2(t, u)}</span>`).join(""), "padding:0 24px 24px;");
+  if (firma) c += td(`<span style="font-family:${SANS};font-size:17px;color:${C.rosa};">Con cari&ntilde;o,</span><br><span style="font-family:${SERIF};color:${C.crema};font-style:italic;font-size:44px;line-height:1.2;">Felipe</span>`, "padding:6px 40px 38px;");
+  c += td(`${pie}<br><span style="letter-spacing:2px;">Felipe Vergel &middot; Arte en Vidrio &middot; Floridablanca, Santander</span><br><a href="https://wa.me/573116214726" style="color:${C.rosa};">WhatsApp 311 621 4726</a>&nbsp;&middot;&nbsp;<a href="mailto:${EMAIL_FELIPE_DEFECTO}" style="color:${C.rosa};">${EMAIL_FELIPE_DEFECTO}</a>`, `padding:22px 32px;font-family:${SANS};font-size:12px;line-height:1.8;color:${C.suave};`, "#2a1218");
+  return `<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>${esc(asunto)}</title></head>
+<body style="margin:0;padding:0;background-color:#2a1218;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#2a1218;font-size:1px;">${esc(asunto)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#2a1218" style="background-color:#2a1218;"><tr><td align="center" style="padding:24px 12px;"><table role="presentation" width="600" cellpadding="0" cellspacing="0" bgcolor="${C.fondo}" style="width:100%;max-width:600px;background-color:${C.fondo};">
+<tr><td height="6" bgcolor="${C.terracota}" style="background-color:${C.terracota};font-size:6px;line-height:6px;">&nbsp;</td></tr>
+${td(`<img src="${cab}" width="600" alt="${esc(alt)}" style="display:block;width:100%;max-width:600px;height:auto;">`, "")}
+${c}
+</table></td></tr></table></body></html>`;
+}
+
 /** Correo de confirmación al cliente. */
 function correoPedidoCliente(p, opts) {
   const d = datosDerivados(p, opts);
   const asunto = d.esWhatsApp ? `Recibimos tu pedido · ${p.ref}` : `Tu pedido está confirmado · ${p.ref}`;
+  const nombre = esc(primerNombre(p.fullName));
   const intro = d.esWhatsApp
-    ? `Recibimos tu solicitud de pedido. Felipe te escribirá por WhatsApp para confirmar el pago y coordinar la entrega. Una vez confirmado, tu pieza estará lista en aproximadamente <strong style="color:${C.crema};">8 días hábiles</strong>.`
-    : `Tu pedido fue confirmado. Tu pieza entra al taller hoy y estará lista en aproximadamente <strong style="color:${C.crema};">8 días hábiles</strong>.`;
-  // Black Friday: el ahorro va como línea informativa ANTES del subtotal
-  // (el subtotal ya viene con precios finales), igual que en el carrito.
-  const bf = p.descuentoBF > 0
-    ? `<tr><td style="${CELDA}color:${C.suave};">Precio de lista &middot; Black Friday ${esc(p.bfPct)}&nbsp;%</td><td align="right" style="${CELDA}color:${C.rosa};">${fmt(p.subtotalLista)} &middot; -${fmt(p.descuentoBF)}</td></tr>` : "";
-  const desc = p.discountAmount > 0
-    ? `<tr><td style="${CELDA}color:${C.suave};">Descuento${p.discountCode ? " (" + esc(p.discountCode) + ")" : ""}</td><td align="right" style="${CELDA}color:${C.terracota};">-${fmt(p.discountAmount)}</td></tr>` : "";
-  const cuerpo =
-    `<p style="font-family:${SANS};font-size:15px;line-height:1.8;color:${C.texto};margin:0 0 20px;">${intro}</p>` +
-    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:rgba(243,207,179,0.07);border-radius:14px;overflow:hidden;margin-bottom:16px;">` +
-    `<tr><td colspan="2" style="padding:12px 18px;border-bottom:1px solid rgba(243,207,179,.15);"><span style="font-family:${SANS};font-size:10px;letter-spacing:2px;text-transform:uppercase;color:${C.terracota};font-weight:700;">Referencia</span><br><span style="font-family:${SANS};font-size:18px;font-weight:700;color:${C.crema};letter-spacing:2px;">${esc(p.ref)}</span></td></tr>` +
-    `<tr><td colspan="2" style="${CELDA}color:${C.texto};line-height:1.7;">${lineasHtml(p.cart)}</td></tr>` + bf +
-    `<tr><td style="${CELDA}color:${C.suave};">Subtotal</td><td align="right" style="${CELDA}color:${C.rosa};">${fmt(p.subtotal)}</td></tr>${desc}` +
-    `<tr><td style="${CELDA}color:${C.suave};">Envío</td><td align="right" style="${CELDA}color:${C.rosa};">${p.shipping > 0 ? fmt(p.shipping) : "Gratis"}</td></tr>` +
-    `<tr><td style="padding:14px 18px;font-family:${SANS};font-size:13px;font-weight:700;color:${C.rosa};">Total</td><td align="right" style="padding:14px 18px;font-family:${SANS};font-size:20px;font-weight:700;color:${C.crema};">${fmt(p.total)}</td></tr></table>` +
-    `<p style="font-family:${SANS};font-size:13px;line-height:1.7;color:${C.suave};margin:0;"><strong style="color:${C.rosa};">Entrega:</strong> ${esc(d.entrega) || "—"}<br><strong style="color:${C.rosa};">Fecha:</strong> ${esc(d.fecha)}` +
-    `${p.notes ? `<br><strong style="color:${C.rosa};">Tu nota:</strong> ${esc(p.notes).replace(/\n/g, "<br>")}` : ""}</p>`;
+    ? `Recibimos tu solicitud de pedido. Te escribir&eacute; por WhatsApp para confirmar el pago y coordinar la entrega. Una vez confirmado, tu pieza estar&aacute; lista en aproximadamente <b style="color:${C.crema};">8 d&iacute;as h&aacute;biles</b>, y la preparo con mucho cari&ntilde;o.`
+    : `Tu pedido fue confirmado y tu pieza entra hoy al taller. Estar&aacute; lista en aproximadamente <b style="color:${C.crema};">8 d&iacute;as h&aacute;biles</b>. La estoy alistando con mucho cari&ntilde;o para ti.`;
+  const bf = p.descuentoBF > 0 ? ["Precio de lista &middot; Black Friday " + esc(p.bfPct) + "&nbsp;%", `${fmt(p.subtotalLista)} &middot; -${fmt(p.descuentoBF)}`] : null;
+  const desc = p.discountAmount > 0 ? ["Descuento" + (p.discountCode ? " (" + esc(p.discountCode) + ")" : ""), `<span style="color:${C.terracota};">-${fmt(p.discountAmount)}</span>`] : null;
+  const filas = filas2([
+    bf, ["Subtotal", fmt(p.subtotal)], desc,
+    ["Env&iacute;o", p.shipping > 0 ? fmt(p.shipping) : "Gratis"],
+    ["Total", `<b style="font-size:22px;">${fmt(p.total)}</b>`],
+    ["Entrega", esc(d.entrega) || "&mdash;"],
+    ["Fecha", esc(d.fecha)],
+    p.notes ? ["Tu nota", esc(p.notes).replace(/\n/g, "<br>")] : null
+  ]);
   const texto =
     `Hola ${p.fullName},\n\n` +
     (d.esWhatsApp
@@ -451,7 +512,15 @@ function correoPedidoCliente(p, opts) {
     `Envío: ${p.shipping > 0 ? fmt(p.shipping) : "Gratis"}\nTotal: ${fmt(p.total)}\n\nEntrega: ${d.entrega || "—"}\nFecha: ${d.fecha}\n` +
     (p.notes ? `Tu nota: ${p.notes}\n` : "") +
     `\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726 · ${EMAIL_FELIPE_DEFECTO}\n`;
-  return { rol: "cliente", to: p.email, subject: asunto, html: envoltura({ asunto, nombre: p.fullName, cuerpo }), text: texto };
+  const html = disenar({
+    asunto, cab: urlCabecera("compra", p.cart[0]), alt: `${p.cart[0].name}, vidrio hecho a mano por Felipe Vergel`,
+    eyebrow: "PEDIDO " + esc(p.ref), saludo: nombre ? `${nombre}, &iexcl;qu&eacute; alegr&iacute;a!` : "&iexcl;Qu&eacute; alegr&iacute;a!",
+    intro, piezas: p.cart.map(tarjetaPieza).join(""), filas,
+    cierre: "Gracias por dejar que mi vidrio ilumine tu casa.",
+    botones: [["H&Aacute;BLAME POR WHATSAPP", "https://wa.me/573116214726"], ["VER EL CAT&Aacute;LOGO", SITIO + "/#catalogo"]],
+    pie: "Guarda este correo: aqu&iacute; est&aacute; tu referencia de pedido."
+  });
+  return { rol: "cliente", to: p.email, subject: asunto, html, text: texto };
 }
 
 /** Aviso de nuevo pedido para Felipe. */
@@ -460,26 +529,24 @@ function correoPedidoFelipe(p, opts) {
   const etiqueta = opts && opts.pagoConfirmado ? "Nuevo pedido (pago confirmado)" : d.esWhatsApp ? "Pedido por WhatsApp" : "Nuevo pedido";
   const asunto = `${etiqueta} · ${p.ref} · ${fmt(p.total)}`;
   const aviso = p.avisoTotalNavegador
-    ? filaDato("Ojo", `En la pantalla del cliente el total era ${fmt(p.avisoTotalNavegador)}; el catálogo del servidor da ${fmt(p.total)}. Confírmalo con el cliente.`)
-    : "";
-  const cuerpo =
-    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 8px;">` +
-    filaDato("Referencia", esc(p.ref)) +
-    filaDato("Cliente", esc(p.fullName)) +
-    filaDato("Cédula / NIT", esc(p.docId) || "—") +
-    filaDato("Correo", esc(p.email)) +
-    filaDato("Teléfono", esc(p.phone) || "—") +
-    filaDato("Método de pago", esc(d.metodoPago)) +
-    filaDato("Total", fmt(p.total)) + aviso +
-    (p.descuentoBF > 0 ? filaDato(`Black Friday ${p.bfPct} %`, `Precio de lista ${fmt(p.subtotalLista)} &middot; ahorro ${fmt(p.descuentoBF)}`) : "") +
-    (p.discountCode ? filaDato("Código descuento", esc(p.discountCode) + (p.discountAmount > 0 ? " (-" + fmt(p.discountAmount) + ")" : "")) : "") +
-    filaDato("Dirección", esc(d.entrega) || "—") +
-    filaDato("Tipo de envío", esc(d.metodoEntrega)) +
-    filaDato("Notas del cliente", p.notes ? esc(p.notes).replace(/\n/g, "<br>") : "—") +
-    filaDato("Fecha", esc(d.fecha)) +
-    `</table>` +
-    `<p style="font-family:${SANS};font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:${C.terracota};font-weight:700;margin:18px 0 8px;">Piezas</p>` +
-    `<p style="font-family:${SANS};font-size:14px;line-height:1.8;color:${C.crema};margin:0;">${lineasHtml(p.cart)}</p>`;
+    ? ["Ojo", `<span style="color:${C.terracota};">En la pantalla del cliente el total era ${fmt(p.avisoTotalNavegador)}; el cat&aacute;logo del servidor da ${fmt(p.total)}. Conf&iacute;rmalo con el cliente.</span>`]
+    : null;
+  const filas = filas2([
+    ["Referencia", esc(p.ref)],
+    ["Cliente", esc(p.fullName)],
+    ["C&eacute;dula / NIT", esc(p.docId) || "&mdash;"],
+    ["Correo", esc(p.email)],
+    ["Tel&eacute;fono", esc(p.phone) || "&mdash;"],
+    ["M&eacute;todo de pago", esc(d.metodoPago)],
+    ["Total", `<b style="font-size:22px;">${fmt(p.total)}</b>`],
+    aviso,
+    p.descuentoBF > 0 ? [`Black Friday ${esc(p.bfPct)} %`, `Precio de lista ${fmt(p.subtotalLista)} &middot; ahorro ${fmt(p.descuentoBF)}`] : null,
+    p.discountCode ? ["C&oacute;digo descuento", esc(p.discountCode) + (p.discountAmount > 0 ? " (-" + fmt(p.discountAmount) + ")" : "")] : null,
+    ["Direcci&oacute;n", esc(d.entrega) || "&mdash;"],
+    ["Tipo de env&iacute;o", esc(d.metodoEntrega)],
+    ["Notas del cliente", p.notes ? esc(p.notes).replace(/\n/g, "<br>") : "&mdash;"],
+    ["Fecha", esc(d.fecha)]
+  ]);
   const texto =
     `${etiqueta}\n\nReferencia: ${p.ref}\nCliente: ${p.fullName}\nCédula / NIT: ${p.docId || "—"}\nCorreo: ${p.email}\nTeléfono: ${p.phone || "—"}\n` +
     `Método de pago: ${d.metodoPago}\nTotal: ${fmt(p.total)}\n` +
@@ -487,7 +554,22 @@ function correoPedidoFelipe(p, opts) {
     (p.descuentoBF > 0 ? `Black Friday ${p.bfPct} %: lista ${fmt(p.subtotalLista)}, ahorro ${fmt(p.descuentoBF)}\n` : "") +
     (p.discountCode ? `Código descuento: ${p.discountCode}\n` : "") +
     `Dirección: ${d.entrega || "—"}\nTipo de envío: ${d.metodoEntrega}\nNotas: ${p.notes || "—"}\nFecha: ${d.fecha}\n\nPiezas:\n${lineasTexto(p.cart)}\n`;
-  return { rol: "felipe", to: null, subject: asunto, html: envoltura({ asunto, nombre: "Felipe", saludo: false, cta: false, cuerpo }), text: texto, replyToCliente: p.email };
+  // Escribirle al cliente: WhatsApp si el teléfono es un celular colombiano de 10 dígitos; si no, por correo.
+  const tel = String(p.phone || "").replace(/\D/g, "").replace(/^57(?=3\d{9}$)/, "");
+  const botonCliente = /^3\d{9}$/.test(tel)
+    ? ["ESCRIBIRLE AL CLIENTE", "https://wa.me/57" + tel]
+    : ["RESPONDER POR CORREO", "mailto:" + esc(p.email)];
+  const nombre = esc(primerNombre(p.fullName)) || "tu cliente";
+  const titulo = opts && opts.pagoConfirmado ? "&iexcl;Pago confirmado, Felipe!" : d.esWhatsApp ? "&iexcl;Te lleg&oacute; un pedido, Felipe!" : "&iexcl;Felicitaciones, Felipe!";
+  const html = disenar({
+    asunto, cab: urlCabecera("venta", p.cart[0]), alt: `${p.cart[0].name}, vidrio hecho a mano`,
+    eyebrow: esc(etiqueta).toUpperCase(), saludo: titulo,
+    intro: `<b style="color:${C.crema};">${esc(p.fullName)}</b> eligi&oacute; ${p.cart.length > 1 ? "varias de tus piezas" : "una de tus piezas"} por ${fmt(p.total)}. Algo hecho por tus manos va a iluminar una casa nueva. Escr&iacute;bele a ${nombre} para darle las gracias y coordinar el env&iacute;o.`,
+    piezas: p.cart.map(tarjetaPieza).join(""), filas,
+    botones: [botonCliente], firma: false,
+    pie: "Aviso interno para Felipe Vergel. Quien responda este correo le escribe directo al cliente."
+  });
+  return { rol: "felipe", to: null, subject: asunto, html, text: texto, replyToCliente: p.email };
 }
 
 function correoClubCliente(c, opts) {
@@ -498,29 +580,42 @@ function correoClubCliente(c, opts) {
   const notaBF = bf
     ? `Durante Black Friday el ${opts.blackFriday.pct}&nbsp;% ya está en todos los precios de la tienda, así que este código no se suma a la campaña. Consérvalo: sigue siendo tuyo para tu primera compra.`
     : "";
-  const cuerpo =
-    `<p style="font-family:${SANS};font-size:15px;line-height:1.8;color:${C.texto};margin:0 0 24px;">Acabas de unirte a un espacio reservado para quienes aman las piezas únicas hechas a mano. Este código es tuyo:</p>` +
-    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 20px;"><tr><td align="center" style="border:2px dashed ${C.rosa};border-radius:16px;background:rgba(243,207,179,0.08);padding:20px 38px;">` +
-    `<div style="font-family:${SANS};font-size:10px;letter-spacing:3px;text-transform:uppercase;color:${C.terracota};font-weight:700;margin-bottom:8px;">Tu código de bienvenida · 15% OFF</div>` +
-    `<div style="font-family:${SANS};font-size:28px;letter-spacing:8px;font-weight:700;color:${C.crema};">${esc(c.codigo)}</div>` +
-    `<div style="font-family:${SANS};font-size:11px;color:${C.rosa};margin-top:8px;">Solo válido en tu primera compra · No transferible</div></td></tr></table>` +
-    (notaBF ? `<p style="font-family:${SANS};font-size:13px;line-height:1.7;color:${C.suave};margin:0;">${notaBF}</p>` : "");
+  const nombre = esc(primerNombre(c.nombre));
+  const codigo =
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 20px;"><tr><td align="center" style="border:2px dashed ${C.rosa};border-radius:16px;background-color:${P2};padding:24px 40px;">` +
+    `<div style="font-family:${SANS};font-size:11px;letter-spacing:3px;text-transform:uppercase;color:${C.terracota};font-weight:700;margin-bottom:10px;">Tu c&oacute;digo de bienvenida &middot; 15% OFF</div>` +
+    `<div style="font-family:${SANS};font-size:30px;letter-spacing:8px;font-weight:700;color:${C.crema};">${esc(c.codigo)}</div>` +
+    `<div style="font-family:${SANS};font-size:13px;color:${C.rosa};margin-top:10px;">Solo v&aacute;lido en tu primera compra &middot; No transferible</div></td></tr></table>` +
+    (notaBF ? `<p style="font-family:${SANS};font-size:14px;line-height:1.7;color:${C.suave};margin:0;">${notaBF}</p>` : "");
   const texto =
     `Hola ${c.nombre},\n\nAcabas de unirte a un espacio reservado para quienes aman las piezas únicas hechas a mano.\n\n` +
     `Tu código de bienvenida (15% OFF): ${c.codigo}\nSolo válido en tu primera compra · No transferible\n\n` +
     (bf ? `Durante Black Friday el ${opts.blackFriday.pct} % ya está en todos los precios de la tienda, así que este código no se suma a la campaña. Consérvalo: sigue siendo tuyo para tu primera compra.\n\n` : "") +
     `Ver catálogo: ${SITIO}/#catalogo\n\nFelipe Vergel · Arte en Vidrio\n`;
-  return { rol: "cliente", to: c.email, subject: asunto, html: envoltura({ asunto, nombre: c.nombre, cuerpo }), text: texto };
+  const html = disenar({
+    asunto, cab: CORREOS_IMG + "cab-bienvenida.jpg" + V_IMG, alt: "Florero Tríptico, vidrio hecho a mano por Felipe Vergel",
+    eyebrow: "BIENVENIDA AL C&Iacute;RCULO", saludo: nombre ? `${nombre}, ya eres parte de esto` : "Ya eres parte de esto",
+    intro: `Aqu&iacute; cada pieza nace del fuego, se enfr&iacute;a despacito y se pule a mano. Y t&uacute; vas a ser de las primeras personas en verlas, <b style="color:${C.crema};">antes que nadie</b>. Este c&oacute;digo es tuyo:`,
+    extra: codigo,
+    cierre: "&ldquo;El vidrio tiene luz propia. Yo solo ayudo a que salga.&rdquo;",
+    botones: [["QUIERO VER EL CAT&Aacute;LOGO", SITIO + "/#catalogo"]],
+    pie: "Recibes este correo porque te uniste al C&iacute;rculo de Felipe Vergel en felipevergel.com. Si no quieres seguir recibi&eacute;ndolos, responde este mensaje y te saco de la lista."
+  });
+  return { rol: "cliente", to: c.email, subject: asunto, html, text: texto };
 }
 
 function correoClubFelipe(c) {
   const asunto = `Nuevo suscriptor · ${c.nombre}`;
-  const cuerpo =
-    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%">` +
-    filaDato("Nombre", esc(c.nombre)) + filaDato("Correo", esc(c.email)) + filaDato("Código", esc(c.codigo)) +
-    filaDato("Vía", c.via === "google" ? "Google Sign-In" : "Formulario") + `</table>`;
+  const filas = filas2([["Nombre", esc(c.nombre)], ["Correo", esc(c.email)], ["C&oacute;digo", esc(c.codigo)], ["V&iacute;a", c.via === "google" ? "Google Sign-In" : "Formulario"]]);
   const texto = `Nuevo suscriptor al Círculo (${c.via === "google" ? "Google Sign-In" : "formulario"}).\nNombre: ${c.nombre}\nCorreo: ${c.email}\nCódigo: ${c.codigo}\n`;
-  return { rol: "felipe", to: null, subject: asunto, html: envoltura({ asunto, nombre: "Felipe", saludo: false, cta: false, cuerpo }), text: texto, replyToCliente: c.email };
+  const html = disenar({
+    asunto, cab: CORREOS_IMG + "cab-registro.jpg" + V_IMG, alt: "Lámpara Caribe Brisa, vidrio hecho a mano",
+    eyebrow: "NUEVO EN EL C&Iacute;RCULO", saludo: "&iexcl;Buenas noticias, Felipe!",
+    intro: `<b style="color:${C.crema};">${esc(c.nombre)}</b> se acaba de unir al C&iacute;rculo y ya recibi&oacute; su bienvenida. Una persona m&aacute;s que quiere ver tu trabajo.`,
+    filas, botones: [["RESPONDER AL SUSCRIPTOR", "mailto:" + esc(c.email)]], firma: false,
+    pie: "Aviso interno para Felipe Vergel."
+  });
+  return { rol: "felipe", to: null, subject: asunto, html, text: texto, replyToCliente: c.email };
 }
 
 function correoVipCliente(c) {
