@@ -30,6 +30,7 @@ import { enviarCorreos, limpiarPedido } from "./lib/correos.js";
 import { RE_FV20, RE_FV15, RE_FV10, marcarCodigoUsado } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
+import { enviarCompraMeta } from "./lib/meta-capi.js";
 
 // --- Configuración pública ---
 // Google Forms queda SOLO como respaldo: se usa si Supabase no registró el pedido.
@@ -190,6 +191,7 @@ export default async (req) => {
   //    no escribe en ninguna base (antes iba a la hoja); el único que lo
   //    registra es este webhook. registrarEnSupabase es idempotente.
   if (pedido._status === "done") {
+    await enviarCompraMeta(ref, pedido, tx);
     if (pedido._serverPriced && pedido.email && Array.isArray(pedido.cart) && pedido.cart.length) {
       try {
         const r = await registrarEnSupabase(ref, pedido, tx);
@@ -242,6 +244,9 @@ export default async (req) => {
     );
     return new Response("Pedido no verificado por el servidor", { status: 409 });
   }
+
+  // Compra hacia Meta (aunque el cliente no vuelva a la página).
+  await enviarCompraMeta(ref, pedido, tx);
 
   // 5) Armar datos
   const cart = pedido.cart || [];
