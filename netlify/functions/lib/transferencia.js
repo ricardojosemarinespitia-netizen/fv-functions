@@ -34,7 +34,7 @@ export function extension(b) {
   return null;
 }
 
-function mismaLlave(a, b) {
+export function mismaLlave(a, b) {
   const x = crypto.createHash("sha256").update(String(a || "")).digest();
   const y = crypto.createHash("sha256").update(String(b || "")).digest();
   return !!a && !!b && crypto.timingSafeEqual(x, y);
@@ -46,7 +46,7 @@ const H_PAGINA = {
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 };
 
-function pagina(status, titulo, cuerpo) {
+export function pagina(status, titulo, cuerpo) {
   return { status, headers: H_PAGINA, body: `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${titulo}</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,500&family=Jost:wght@400;500&display=swap" rel="stylesheet">
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;background:#f4ece0;color:#2a2320;font:400 17px/1.6 Jost,Arial,sans-serif}

@@ -1,4 +1,4 @@
-// GENERADO con: node generar-catalogo-app.mjs   NO EDITAR A MANO. Piezas: 55
+// GENERADO con: node generar-catalogo-app.mjs   NO EDITAR A MANO. Piezas: 54
 export const PIEZAS = {
  "lampara-caribe-brisa": {
   "nombre": "Lámpara Caribe Brisa",
@@ -566,11 +566,5 @@ export const PIEZAS = {
    "Azul": "/img/centro-mesa-esfera/centro-mesa-esfera-01.jpg",
    "Verde agua": "/img/centro-mesa-esfera/centro-mesa-esfera-02.jpg"
   }
- },
- "portavasos-prueba": {
-  "nombre": "Portavasos de prueba",
-  "categoria": "portavasos",
-  "imagen": "/img/portavasos-cuadrados/portavasos-cuadrados-01.jpg",
-  "colores": {}
  }
 };

@@ -768,6 +768,21 @@ function correoDespachadaCliente(p) {
   return { rol: "cliente", to: p.email, subject: asunto, html, text };
 }
 
+/** Alguien que ya compró dejó su opinión: Felipe decide si sale en la página. */
+function correoOpinionFelipe(o, opts) {
+  const estrellas = "★".repeat(o.nota) + "☆".repeat(5 - o.nota);
+  const asunto = `Nueva opinión de ${o.nombre}: ${estrellas} ${o.piezaNombre}`;
+  const html = disenar({
+    asunto, cab: CORREOS_IMG + "cab-codigo.jpg" + V_IMG, alt: "Felipe Vergel, arte en vidrio", // las cab-revisar-* llevan escrito «pago por revisar»
+    eyebrow: "OPINI&Oacute;N DE UN CLIENTE", saludo: `${esc(primerNombre(o.nombre))} opin&oacute; sobre tu pieza`,
+    intro: `<span style="font-size:28px;letter-spacing:4px;color:${C.crema};">${estrellas}</span><br>&laquo;${esc(o.texto).replace(/\n/g, "<br>")}&raquo;`,
+    filas: filas2([["Pieza", esc(o.piezaNombre)], ["Cliente", esc(o.nombre)], ["Correo", esc(o.correo)], ["Foto", opts.comprobante ? "Va adjunta en este correo" : "No mand&oacute;"]]),
+    botones: [["REVISAR Y PUBLICAR", esc(opts.urlAprobar)]], firma: false,
+    pie: "Solo sale en la p&aacute;gina si t&uacute; la publicas. El correo del cliente nunca se muestra."
+  });
+  return { rol: "felipe", to: null, subject: asunto, html, text: `${o.nombre} opinó sobre ${o.piezaNombre}\n${estrellas}\n\n${o.texto}\n\nRevisar y publicar:\n${opts.urlAprobar}\n`, replyToCliente: o.correo, adjuntos: opts.comprobante ? [opts.comprobante] : [] };
+}
+
 /** Código para entrar a la app de ventas. Solo lo dispara la función app-ventas. */
 function correoCodigoApp(c) {
   const asunto = "Tu código para entrar al taller";
@@ -789,6 +804,7 @@ export function construirCorreos(tipo, datos, opts = {}) {
   if (tipo === "transferencia") return [correoTransferenciaFelipe(datos, opts)];
   if (tipo === "aprobada") return [correoPedidoCliente(datos, { ...opts, pagoAprobado: true })];
   if (tipo === "despachada") return [correoDespachadaCliente(datos)];
+  if (tipo === "opinion") return [correoOpinionFelipe(datos, opts)];
   if (tipo === "codigo-app") return [correoCodigoApp(datos)];
   throw new Error("tipo desconocido: " + tipo);
 }
@@ -942,6 +958,8 @@ export const LIMITES = {
   venta: { ip: 12, destinatario: 6, global: 150, ventanaMs: 60 * 60 * 1000 },
   // transferencia.js (comprobantes de pago por llave)
   transferencia: { ip: 8, destinatario: 5, global: 60, ventanaMs: 60 * 60 * 1000 },
+  // opiniones.js (opiniones de compradores)
+  opinion: { ip: 6, destinatario: 4, global: 40, ventanaMs: 60 * 60 * 1000 },
   // app-ventas: pedir código y escribirlo. El tope por código (5 intentos) lo cuida la base.
   appEntrar: { ip: 10, destinatario: 8, global: 200, ventanaMs: 60 * 60 * 1000 },
   appVerificar: { ip: 30, destinatario: 30, global: 2000, ventanaMs: 60 * 60 * 1000 }
