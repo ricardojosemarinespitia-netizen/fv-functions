@@ -64,7 +64,8 @@ export async function correr(base) {
   await prueba("guía: despacha, manda la foto con los datos y no la guarda en ninguna parte", async (gritos) => {
     const p = await enTaller(), antes = e.correos.length, r = await llamar("pedido-guia", guiaDe(p, { guia: " 21526 01815 " }));
     assert.deepEqual([r.s, r.correo, r.pedido.estado, r.pedido.guia, r.pedido.transportadora], [200, "enviado", "despachado", "2152601815", "Servientrega"], JSON.stringify(r)); assert.ok(r.pedido.despachado_en);
-    assert.equal(e.correos.length, antes + 1); const c = alC().at(-1);
+    assert.equal(e.correos.length, antes + 2); const c = alC().at(-1);
+    const copia = e.correos.slice(antes).find((x) => /^Copia · /.test(x.subject)); assert.ok(copia && copia !== c); assert.equal(copia.html, c.html); assert.deepEqual(copia.attachments, c.attachments); assert.ok(!copia.to.includes(c.to[0])); assert.match(c.html, />Felipe Vergel<\/span>/);
     const a = c.attachments.find((x) => x.content_id === "guia"); assert.equal(a.content, guiaDe(p).foto); assert.equal(a.filename, "guia-2152601815.jpg"); assert.match(c.html, /src="cid:guia"/);
     for (const t of ["2152601815", "Servientrega", "Cliente De Prueba", "Cali", "Calle 5 # 38-25", "23 de diciembre de 2026"]) assert.ok(c.html.includes(t) && c.text.includes(t), t);
     assert.match(c.html, /href="https:\/\/mobile\.servientrega\.com[^"]*Guia=2152601815"/); assert.match(c.html, /\/guia\/#servientrega\.2152601815"/);
@@ -178,14 +179,14 @@ export async function correr(base) {
     const dos = await Promise.all([paso("en_produccion", "pagado"), paso("en_produccion", "pagado")]);
     assert.deepEqual(dos.map((r) => r.s).sort(), [200, 409]); assert.equal(dos.find((r) => r.s === 409).pedido.estado, "en_produccion");
     const d = await paso("despachado", "en_produccion", { transportadora: "Servientrega", guia: "ABC-123", avisar: true });
-    assert.equal(d.correo, "enviado"); assert.ok(d.pedido.despachado_en && d.pedido.pagado_en); assert.equal(e.correos.length, 1);
-    const c = e.correos[0]; assert.deepEqual(c.to, ["cliente@example.com"]); assert.match(c.subject, /en camino/); assert.match(c.html, /Servientrega/); assert.match(c.html, /ABC-123/);
+    assert.equal(d.correo, "enviado"); assert.ok(d.pedido.despachado_en && d.pedido.pagado_en); assert.equal(e.correos.length, 2, "cliente y copia a Felipe");
+    const c = alC()[0]; assert.deepEqual(c.to, ["cliente@example.com"]); assert.match(c.subject, /en camino/); assert.match(c.html, /Servientrega/); assert.match(c.html, /ABC-123/);
     const fuera = c.html.replace(/<a href="[^"]*" style="display:inline-block;padding:21px[\s\S]*?<\/a>/g, ""); assert.ok(!/<a /.test(fuera), "todo enlace es un botón");
     const a = await paso("en_produccion", "despachado"); assert.equal(a.correo, "no"); assert.equal(a.pedido.despachado_en, null);
     assert.deepEqual([a.pedido.guia, a.pedido.transportadora], [null, null], "al devolverlo no queda la guía vieja");
     assert.equal((await paso("despachado", "en_produccion", { transportadora: "Servientrega", guia: "ABC-123", avisar: true })).correo, "no", "mismo aviso, no se repite");
     assert.equal((await paso("despachado", "despachado", { guia: "ABC-999", avisar: true })).correo, "enviado", "guía corregida sí avisa");
-    const f = await paso("entregado", "despachado", { avisar: true }); assert.equal(f.correo, "no"); assert.ok(f.pedido.entregado_en); assert.equal(e.correos.length, 2);
+    const f = await paso("entregado", "despachado", { avisar: true }); assert.equal(f.correo, "no"); assert.ok(f.pedido.entregado_en); assert.equal(e.correos.length, 4);
     assert.equal((await paso("cancelado", "entregado")).pedido.estado, "cancelado"); assert.equal((await paso("pagado", "cancelado", { guia: "x" })).s, 400);
   });
   await prueba("correo que falla o que no hay: el estado cambia igual y se dice", async () => {

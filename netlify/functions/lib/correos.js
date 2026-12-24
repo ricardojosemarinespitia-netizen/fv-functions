@@ -482,7 +482,7 @@ function disenar({ asunto, cab, alt, eyebrow, saludo, intro, piezas = "", filas 
   if (extra) c += td(extra, "padding:0 40px 30px;");
   if (cierre) c += td(cierre, `padding:2px 52px 34px;font-family:${SERIF};font-style:italic;font-size:26px;line-height:1.35;color:${C.crema};`);
   if (botones.length) c += td(botones.map(([t, u]) => `<span style="display:block;padding-bottom:14px;">${boton2(t, u)}</span>`).join(""), "padding:0 24px 24px;");
-  if (firma) c += td(`<span style="font-family:${SANS};font-size:17px;color:${C.rosa};">Con cari&ntilde;o,</span><br><span style="font-family:${SERIF};color:${C.crema};font-style:italic;font-size:44px;line-height:1.2;">Felipe</span>`, "padding:6px 40px 38px;");
+  if (firma) c += td(`<span style="font-family:${SANS};font-size:17px;color:${C.rosa};">Con cari&ntilde;o,</span><br><span style="font-family:${SERIF};color:${C.crema};font-style:italic;font-size:44px;line-height:1.2;">Felipe Vergel</span>`, "padding:6px 40px 38px;");
   c += td(`${pie}<br><span style="letter-spacing:2px;">Felipe Vergel &middot; Arte en Vidrio &middot; Floridablanca, Santander</span>${pieEnlaces ? `<br><a href="https://wa.me/573116214726" style="color:${C.rosa};">WhatsApp 311 621 4726</a>&nbsp;&middot;&nbsp;<a href="mailto:${EMAIL_FELIPE_DEFECTO}" style="color:${C.rosa};">${EMAIL_FELIPE_DEFECTO}</a>` : ""}`, `padding:22px 32px;font-family:${SANS};font-size:12px;line-height:1.8;color:${C.suave};`, "#2a1218");
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>${esc(asunto)}</title></head>
@@ -871,7 +871,12 @@ export function construirCorreos(tipo, datos, opts = {}) {
   if (tipo === "vip") return datos.reenvio ? [correoVipCliente(datos)] : [correoVipCliente(datos), correoVipFelipe(datos)];
   if (tipo === "transferencia") return [correoTransferenciaFelipe(datos, opts)];
   if (tipo === "aprobada") return [correoPedidoCliente(datos, { ...opts, pagoAprobado: true })];
-  if (tipo === "despachada") return [correoDespachadaCliente(datos)];
+  if (tipo === "despachada") {
+    // Felipe recibe aparte una copia idéntica: si la suya falla, la del cliente sale igual.
+    const c = correoDespachadaCliente(datos);
+    if (!datos.guia) return [c];
+    return [c, { ...c, rol: "felipe", to: null, subject: `Copia · ${datos.fullName ? datos.fullName + " · " : ""}${c.subject}`, replyToCliente: datos.email }];
+  }
   if (tipo === "alerta-pago") return [correoAlertaPago(datos)];
   if (tipo === "datos-envio") return [correoDatosEnvioCliente(datos)];
   if (tipo === "opinion") return [correoOpinionFelipe(datos, opts)];
