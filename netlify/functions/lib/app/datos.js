@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { CATALOGO } from "../catalogo-datos.js";
 import { PIEZAS } from "./catalogo.js";
 import { RE_CORREO } from "./acceso.js";
+import { RE_GUIA } from "../rastreo.js";
 
 export const ESTADOS = ["por_verificar", "pagado", "en_produccion", "despachado", "entregado", "cancelado"];
 export const VENDIDOS = ["pagado", "en_produccion", "despachado", "entregado"];
@@ -42,6 +43,31 @@ export function correo(v) {
   const t = texto(v, 120, "el correo");
   exigir(!t || RE_CORREO.test(t), "Ese correo no parece bien escrito.");
   return t && t.toLowerCase();
+}
+/** Número de guía sin espacios y en mayúsculas. */
+export function guia(v) {
+  const t = (texto(v, 60, "el número de guía", { obligatorio: true }) || "").replace(/\s+/g, "").toUpperCase();
+  exigir(RE_GUIA.test(t) && /\d{4}/.test(t), "Revisa el número de guía: no parece completo.");
+  return t;
+}
+
+/** Foto de la guía en base64. Se revisa el archivo, no lo que diga el celular: JPEG completo y con medidas normales. */
+export const MAX_FOTO = 3 * 1024 * 1024;
+export function fotoJpeg(v) {
+  exigir(typeof v === "string" && v.length > 0, "Falta la foto de la guía.");
+  exigir(v.length <= Math.ceil(MAX_FOTO / 3) * 4, "La foto pesa demasiado. Repítela.");
+  const b = v.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(v) ? Buffer.from(v, "base64") : Buffer.alloc(0);
+  let i = 2, medidas = null;
+  if (b.length > 500 && b[0] === 0xff && b[1] === 0xd8 && b[b.length - 2] === 0xff && b[b.length - 1] === 0xd9) {
+    while (i + 9 < b.length && b[i] === 0xff) {
+      const m = b[i + 1], largo = b.readUInt16BE(i + 2);
+      if (m >= 0xc0 && m <= 0xc3) { medidas = [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)]; break; }
+      if (m === 0xda || largo < 2) break;
+      i += 2 + largo;
+    }
+  }
+  exigir(medidas && medidas.every((x) => x >= 200 && x <= 6000), "Esa foto no se puede usar. Repítela.");
+  return v;
 }
 export function uuid(v, nombre) { exigir(typeof v === "string" && RE_UUID.test(v), `Falta ${nombre}.`); return v.toLowerCase(); }
 export function porcentaje(v) {
@@ -97,10 +123,12 @@ export function tiempos(fila, estado, ahoraIso) {
   t.pagado_en = r >= 1 ? fila.pagado_en || ahoraIso : null;
   t.despachado_en = estado === "despachado" ? fila.despachado_en || ahoraIso : r > 3 ? fila.despachado_en || null : null;
   t.entregado_en = r === 4 ? fila.entregado_en || ahoraIso : null;
+  // Si vuelve atrás desde despachado, la guía de ese despacho ya no vale (la entrega en persona sí se conserva).
+  if (r < 3 && RANGO[fila.estado] >= 3) { t.guia = null; if (fila.transportadora !== EN_PERSONA) t.transportadora = null; }
   return t;
 }
 
-export const COLUMNAS = "id,referencia,fecha_pedido,creado_en,cliente_nombre,cliente_telefono,cliente_email,direccion,ciudad,canal,medio_pago,estado,subtotal,descuento,descuento_pct,envio,total,notas,transportadora,guia,pagado_en,despachado_en,entregado_en,origen,comprobante_en,items_lote,aviso_despacho,quitado_en";
+export const COLUMNAS = "id,referencia,fecha_pedido,creado_en,cliente_nombre,cliente_telefono,cliente_email,direccion,ciudad,departamento,canal,medio_pago,estado,subtotal,descuento,descuento_pct,envio,total,notas,transportadora,guia,pagado_en,despachado_en,entregado_en,origen,comprobante_en,items_lote,aviso_despacho,quitado_en";
 
 const sinTildes = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 export const buscable = sinTildes;
@@ -115,7 +143,7 @@ export function aItem(i) {
 export function aPedido(f, items) {
   return {
     id: f.id, referencia: f.referencia, fecha: diaCo(f.fecha_pedido), creado_en: f.creado_en || f.fecha_pedido, cliente: f.cliente_nombre || "Sin nombre",
-    celular: f.cliente_telefono || null, correo: f.cliente_email || null, direccion: f.direccion || null, ciudad: f.ciudad || null,
+    celular: f.cliente_telefono || null, correo: f.cliente_email || null, direccion: f.direccion || null, ciudad: f.ciudad && f.departamento && !/,/.test(f.ciudad) && !/^bogot/i.test(f.ciudad) ? `${f.ciudad}, ${f.departamento}` : f.ciudad || null,
     canal: f.canal, medio_pago: f.medio_pago, estado: f.estado, subtotal: f.subtotal, descuento: f.descuento, envio: f.envio, total: f.total,
     notas: f.notas || null, transportadora: f.transportadora || null, guia: f.guia || null,
     pagado_en: f.pagado_en || null, despachado_en: f.despachado_en || null, entregado_en: f.entregado_en || null,

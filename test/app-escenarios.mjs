@@ -52,6 +52,59 @@ export async function correr(base) {
   const alCliente = (d) => e.correos.filter((c) => c.to[0] === d);
   const codigoEn = (c) => /entrar al taller: (\d{6})/.exec(c.text)[1];
 
+  // ── Guía con foto ──
+  // JPEG mínimo con medidas reales en su cabecera; la marca sirve para buscar que no quede guardado en ninguna parte.
+  const MARCA = "MARCA-PRIVADA-DE-LA-FOTO";
+  const jpeg = (ancho = 1200, alto = 900, relleno = 900) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, alto >> 8, alto & 255, ancho >> 8, ancho & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 2]), Buffer.from(MARCA), Buffer.alloc(relleno, 7), Buffer.from([0xff, 0xd9])]).toString("base64");
+  const LEIDO = { destinatario: "Cliente De Prueba", ciudad: "Cali", direccion: "Calle 5 # 38-25", fecha: "2026-12-23" };
+  const guiaDe = (p, x = {}) => ({ id: p.id, desde: p.estado, transportadora: "Servientrega", guia: "2152601815", foto: jpeg(), leido: LEIDO, ...x });
+  const enTaller = (x = {}) => crear({ estado: "en_produccion", celular: "3001234567", ciudad: "Cali", direccion: "Calle 5", ...x });
+  const alC = () => e.correos.filter((c) => c.to[0] === "cliente@example.com");
+
+  await prueba("guía: despacha, manda la foto con los datos y no la guarda en ninguna parte", async (gritos) => {
+    const p = await enTaller(), antes = e.correos.length, r = await llamar("pedido-guia", guiaDe(p, { guia: " 21526 01815 " }));
+    assert.deepEqual([r.s, r.correo, r.pedido.estado, r.pedido.guia, r.pedido.transportadora], [200, "enviado", "despachado", "2152601815", "Servientrega"], JSON.stringify(r)); assert.ok(r.pedido.despachado_en);
+    assert.equal(e.correos.length, antes + 1); const c = alC().at(-1);
+    const a = c.attachments.find((x) => x.content_id === "guia"); assert.equal(a.content, guiaDe(p).foto); assert.equal(a.filename, "guia-2152601815.jpg"); assert.match(c.html, /src="cid:guia"/);
+    for (const t of ["2152601815", "Servientrega", "Cliente De Prueba", "Cali", "Calle 5 # 38-25", "23 de diciembre de 2026"]) assert.ok(c.html.includes(t) && c.text.includes(t), t);
+    assert.match(c.html, /href="https:\/\/mobile\.servientrega\.com[^"]*Guia=2152601815"/); assert.match(c.html, /\/guia\/#servientrega\.2152601815"/);
+    const todo = JSON.stringify([await base.filas("pedidos"), [...e.push.m], [...e.transf.m], gritos, r]); assert.ok(!todo.includes(MARCA) && !todo.includes(guiaDe(p).foto.slice(40, 90)), "la foto quedó guardada");
+  });
+  await prueba("guía: doble toque, respuesta perdida y repetir no duplican ni el cambio ni el correo", async () => {
+    const p = await enTaller(), n = alC().length, dos = await Promise.all([1, 2, 3].map(() => llamar("pedido-guia", guiaDe(p))));
+    assert.deepEqual(dos.map((r) => r.s), [200, 200, 200], JSON.stringify(dos)); assert.equal(new Set(alC().slice(n).map((c) => c.clave)).size, 1, "a la vez: misma clave, y Resend entrega uno solo"); const van = alC().length;
+    const otra = await llamar("pedido-guia", guiaDe(p)); assert.deepEqual([otra.s, otra.correo], [200, "no"]); assert.equal(alC().length, van); assert.equal(otra.pedido.despachado_en, dos[0].pedido.despachado_en);
+  });
+  await prueba("guía: si el correo falla queda despachado y se puede repetir solo el correo", async () => {
+    const p = await enTaller(); e.resend.s = 500; const r = await llamar("pedido-guia", guiaDe(p)); assert.deepEqual([r.s, r.correo, r.pedido.estado], [200, "fallo", "despachado"]);
+    e.resend.s = 200; const n = alC().length, v = await llamar("pedido-guia", guiaDe(r.pedido)); assert.deepEqual([v.s, v.correo], [200, "enviado"]); assert.equal(alC().length, n + 1);
+  });
+  await prueba("guía: un despachado sin guía la recibe después; con otra guía o cambiado en otro celular, no", async () => {
+    const p = await enTaller(), d = await llamar("pedido-estado", { id: p.id, estado: "despachado", desde: "en_produccion", transportadora: "Envía", avisar: true }); assert.equal(d.correo, "enviado");
+    const r = await llamar("pedido-guia", guiaDe(d.pedido, { transportadora: "Envía", guia: "014165797543" })); assert.deepEqual([r.s, r.correo, r.pedido.guia, r.pedido.despachado_en], [200, "enviado", "014165797543", d.pedido.despachado_en]);
+    const n = alC().length;
+    for (const x of [guiaDe(r.pedido), guiaDe(p)]) { const m = await llamar("pedido-guia", x); assert.deepEqual([m.s, m.error, m.pedido.guia], [409, "ya-cambio", "014165797543"]); }
+    const q = await crear({ estado: "pagado", celular: "3001234567", ciudad: "Cali", direccion: "Calle 5" }); assert.equal((await llamar("pedido-guia", guiaDe(q, { desde: "en_produccion" }))).s, 409); assert.equal((await llamar("pedido-guia", guiaDe(q))).s, 400); assert.equal(alC().length, n);
+  });
+  await prueba("guía: sin datos de envío, en persona o con una foto o un número que no sirven, no cambia nada", async () => {
+    const f = await enTaller({ ciudad: "", direccion: "" }).catch(() => null), p = await enTaller();
+    if (f) { const r = await llamar("pedido-guia", guiaDe(f)); assert.deepEqual([r.s, r.error], [400, "faltan-datos"]); assert.match(r.mensaje, /ciudad, dirección/); }
+    const txt = (s) => Buffer.from(s).toString("base64");
+    for (const x of [{ foto: "" }, { foto: undefined }, { foto: PNG }, { foto: txt("<svg onload=alert(1)>".repeat(60)) }, { foto: "no es base64 !!" }, { foto: jpeg(20, 20) }, { foto: jpeg(9000, 9000) }, { foto: jpeg().slice(0, -8) }, { foto: "data:image/jpeg;base64," + jpeg() },
+      { guia: "" }, { guia: "12" }, { guia: "ABCDEFGH" }, { guia: "2152601815<b>" }, { guia: "https://x.co/1234" }, { transportadora: "" }, { transportadora: "Entrega en persona" }, { desde: "pagado" }, { leido: { fecha: "ayer" } }]) {
+      const r = await llamar("pedido-guia", guiaDe(p, x)); assert.equal(r.s, 400, JSON.stringify([Object.keys(x), String(Object.values(x)[0]).slice(0, 30), r]).slice(0, 400));
+    }
+    const grande = await llamar("pedido-guia", guiaDe(p, { foto: jpeg(1200, 900, 3.4 * 1024 * 1024) })); assert.equal(grande.s, 400);
+    assert.equal((await llamar("pedido-guia", guiaDe(p), { token: "" })).s, 401); assert.equal((await llamar("pedido-guia", guiaDe(p, { id: crypto.randomUUID() }))).s, 404);
+    assert.equal((await llamar("pedido-nuevo", { ...venta(), notas: "x".repeat(40000) })).s, 400, "las demás acciones siguen con el tope pequeño");
+    assert.equal(alC().length, 0); assert.equal((await llamar("pedidos", null, { params: { estado: "en_produccion" } })).pedidos.find((x) => x.id === p.id).guia, null);
+  });
+  await prueba("guía: lo transcrito sale escapado y hay tope de envíos por pedido", async () => {
+    const p = await enTaller(), r = await llamar("pedido-guia", guiaDe(p, { transportadora: "<b>Otra</b>", leido: { destinatario: "<img src=x onerror=alert(1)>", ciudad: '"><script>', direccion: "<a href=//malo>" } })); assert.equal(r.s, 200, JSON.stringify(r));
+    const h = alC().at(-1).html; for (const t of ["<img src=x", "<script>", "<a href=//malo", "<b>Otra"]) assert.ok(!h.includes(t), t); assert.ok(h.includes("&lt;img src=x")); assert.ok(!/mobile\.servientrega/.test(h));
+    let s; for (let k = 0; k < 14; k++) s = (await llamar("pedido-guia", guiaDe(p, { transportadora: "<b>Otra</b>" }))).s; assert.equal(s, 429);
+  });
+
   // ── Acceso ──
   await prueba("acceso: sin configurar falla cerrado; sin sesión o con sesión falsa no se ve nada", async () => {
     for (const k of ["APP_CORREOS", "SUPABASE_SERVICE_KEY"]) { const v = e.env[k]; delete e.env[k]; assert.equal((await llamar("pedidos")).s, 500); assert.equal((await llamar("entrar", { correo: CORREO })).s, 500); e.env[k] = v; }
@@ -129,7 +182,8 @@ export async function correr(base) {
     const c = e.correos[0]; assert.deepEqual(c.to, ["cliente@example.com"]); assert.match(c.subject, /en camino/); assert.match(c.html, /Servientrega/); assert.match(c.html, /ABC-123/);
     const fuera = c.html.replace(/<a href="[^"]*" style="display:inline-block;padding:21px[\s\S]*?<\/a>/g, ""); assert.ok(!/<a /.test(fuera), "todo enlace es un botón");
     const a = await paso("en_produccion", "despachado"); assert.equal(a.correo, "no"); assert.equal(a.pedido.despachado_en, null);
-    assert.equal((await paso("despachado", "en_produccion", { avisar: true })).correo, "no", "mismo aviso, no se repite");
+    assert.deepEqual([a.pedido.guia, a.pedido.transportadora], [null, null], "al devolverlo no queda la guía vieja");
+    assert.equal((await paso("despachado", "en_produccion", { transportadora: "Servientrega", guia: "ABC-123", avisar: true })).correo, "no", "mismo aviso, no se repite");
     assert.equal((await paso("despachado", "despachado", { guia: "ABC-999", avisar: true })).correo, "enviado", "guía corregida sí avisa");
     const f = await paso("entregado", "despachado", { avisar: true }); assert.equal(f.correo, "no"); assert.ok(f.pedido.entregado_en); assert.equal(e.correos.length, 2);
     assert.equal((await paso("cancelado", "entregado")).pedido.estado, "cancelado"); assert.equal((await paso("pagado", "cancelado", { guia: "x" })).s, 400);
@@ -150,7 +204,8 @@ export async function correr(base) {
     await registrarEnSupabase(REF, { ...pedidoWeb(), total: 500, subtotal: 500 }, null, { db: base.cfg, origen: "whatsapp", estado: "PENDIENTE", fetchFn: base.fetch });
     const w = (await llamar("pedidos", null, { params: { q: REF } })).pedidos[0];
     for (const x of [{ items: [it] }, { descuento_pct: 5 }, { canal: "otro" }]) assert.equal((await llamar("pedido-editar", { id: w.id, ...x })).s, 400);
-    const z = await llamar("pedido-editar", { id: w.id, ciudad: "Cali" }); assert.deepEqual([z.s, z.pedido.ciudad, z.pedido.total], [200, "Cali", 500]);
+    assert.equal((await llamar("pedido-editar", { id: w.id, ciudad: "Cali" })).s, 400, "el departamento guardado es de otra ciudad");
+    const z = await llamar("pedido-editar", { id: w.id, ciudad: "Cali, Valle del Cauca" }); assert.deepEqual([z.s, z.pedido.ciudad, z.pedido.total], [200, "Cali, Valle del Cauca", 500]);
   });
 
   // ── Web + app ──

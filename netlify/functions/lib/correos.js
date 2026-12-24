@@ -36,6 +36,7 @@
 //    - Sin enlaces en nombre, notas, dirección ni color; límites por IP,
 //      por destinatario y global.
 // ============================================================
+import { enlacesRastreo } from "./rastreo.js";
 import { fueraDeZona, CATALOGO, recalcularTotal, configBlackFriday, RE_CODIGO_VIP, RE_CODIGO_CIRCULO } from "./catalogo-precios.js";
 import { CABECERAS } from "./correos-cabeceras.js";
 
@@ -744,35 +745,47 @@ function correoTransferenciaFelipe(p, opts) {
   return { rol: "felipe", to: null, subject: asunto, html, text, replyToCliente: p.email, adjuntos: opts.comprobante ? [opts.comprobante] : [] };
 }
 
-/** Tu pieza va en camino. p trae además transportadora y guia (app de ventas). */
+const MESES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const fechaLarga = (f) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(f || ""); return m ? `${Number(m[3])} de ${MESES_ES[m[2] - 1]} de ${m[1]}` : ""; };
+
+/** Tu pieza va en camino. p trae además transportadora y guia (app de ventas) y, si Felipe
+ *  analizó la guía, leido {destinatario, ciudad, direccion, fecha} y fotoGuia (adjunto en línea). */
 function correoDespachadaCliente(p) {
   const nombre = esc(primerNombre(p.fullName));
   const varias = p.cart.length > 1 || p.cart.some((i) => i.qty > 1);
   const enPersona = /^entrega en persona$/i.test(p.transportadora || "");
   const asunto = `${varias ? "Tus piezas van" : "Tu pieza va"} en camino · ${p.ref}`;
   const crema = (t) => `<b style="color:${C.crema};">${t}</b>`;
-  const entrega = [p.address, p.city, p.department].filter(Boolean).join(", ");
+  const leido = p.leido || {}, enlaces = enPersona ? {} : enlacesRastreo(p.transportadora, p.guia);
+  // Con la guía analizada manda lo que dice el papel; si no, los datos del pedido.
+  const entrega = leido.direccion || leido.ciudad ? leido.direccion || "" : [p.address, p.city, p.department].filter(Boolean).join(", ");
   const que = varias ? "Tus piezas ya salieron" : "Tu pieza ya sali&oacute;";
   const intro = enPersona
     ? `${que} del taller y te ${varias ? "las" : "la"} entregamos en persona.`
     : `${que} del taller${p.transportadora ? ` con ${crema(esc(p.transportadora))}` : ""}.${p.guia ? ` Tu n&uacute;mero de gu&iacute;a es ${crema(esc(p.guia))}: con &eacute;l puedes seguir el env&iacute;o en la p&aacute;gina de la transportadora.` : ""}`;
+  const bloqueGuia = !p.guia || enPersona ? "" : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${P2}" style="background-color:${P2};"><tr><td align="center" style="padding:24px 14px 8px;font-family:${SANS};font-size:14px;color:${C.rosa};">N&uacute;mero de gu&iacute;a</td></tr><tr><td align="center" style="padding:0 14px 24px;font-family:${SANS};font-size:30px;line-height:1.25;font-weight:bold;color:${C.crema};word-break:break-all;-webkit-user-select:all;user-select:all;">${esc(p.guia)}</td></tr></table>` +
+    [enlaces.empresa && ["VER MI ENV&Iacute;O", enlaces.empresa], enlaces.copiar && ["COPIAR N&Uacute;MERO", enlaces.copiar]].filter(Boolean).map(([t, u]) => `<div style="padding-top:16px;">${boton2(t, esc(u)).replace("<table ", '<table align="center" ')}</div>`).join("") +
+    (p.fotoGuia ? `<div style="padding-top:28px;font-family:${SANS};font-size:16px;color:${C.rosa};">Esta es la foto de tu gu&iacute;a:</div><div style="padding-top:12px;"><img src="cid:guia" width="520" alt="Foto de la gu&iacute;a ${esc(p.guia)}" style="display:block;width:100%;max-width:520px;height:auto;margin:0 auto;"></div>` : "");
   const html = disenar({
     asunto, cab: urlCabecera("compra", p.cart[0]), alt: `${p.cart[0].name}, vidrio hecho a mano por Felipe Vergel`,
     eyebrow: "PEDIDO " + esc(p.ref), saludo: `${nombre ? nombre + ", " : ""}${varias ? "van" : "va"} en camino`,
     intro, piezas: p.cart.map(tarjetaPieza).join(""),
     filas: filas2([
       p.transportadora ? [enPersona ? "Entrega" : "Transportadora", esc(p.transportadora)] : null,
-      p.guia ? ["Gu&iacute;a", `<b style="font-size:22px;">${esc(p.guia)}</b>`] : null,
-      entrega ? ["Direcci&oacute;n", esc(entrega)] : null
+      leido.destinatario ? ["Destinatario", esc(leido.destinatario)] : null,
+      leido.ciudad ? ["Ciudad", esc(leido.ciudad)] : null,
+      entrega ? ["Direcci&oacute;n", esc(entrega)] : null,
+      fechaLarga(leido.fecha) ? ["Fecha", fechaLarga(leido.fecha)] : null
     ]),
+    extra: bloqueGuia,
     cierre: varias ? "Al recibirlas, &aacute;brelas con calma: son vidrio hecho a mano." : "Al recibirla, &aacute;brela con calma: es vidrio hecho a mano.",
     botones: [["H&Aacute;BLAME POR WHATSAPP", "https://wa.me/573116214726"]],
     pie: "Guarda este correo: aqu&iacute; est&aacute;n los datos de tu env&iacute;o.", pieEnlaces: false
   });
   const text = `Hola ${p.fullName},\n\n${varias ? "Tus piezas ya salieron" : "Tu pieza ya salió"} del taller.\n\nPedido: ${p.ref}\n` +
-    (p.transportadora ? `${enPersona ? "Entrega" : "Transportadora"}: ${p.transportadora}\n` : "") + (p.guia ? `Guía: ${p.guia}\n` : "") + (entrega ? `Dirección: ${entrega}\n` : "") +
+    (p.transportadora ? `${enPersona ? "Entrega" : "Transportadora"}: ${p.transportadora}\n` : "") + (p.guia ? `Guía: ${p.guia}\n` : "") + (leido.destinatario ? `Destinatario: ${leido.destinatario}\n` : "") + (leido.ciudad ? `Ciudad: ${leido.ciudad}\n` : "") + (entrega ? `Dirección: ${entrega}\n` : "") + (fechaLarga(leido.fecha) ? `Fecha: ${fechaLarga(leido.fecha)}\n` : "") + (enlaces.empresa ? `\nVer mi envío: ${enlaces.empresa}\n` : "") +
     `\n${lineasTexto(p.cart)}\n\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726\n`;
-  return { rol: "cliente", to: p.email, subject: asunto, html, text };
+  return { rol: "cliente", to: p.email, subject: asunto, html, text, adjuntos: p.fotoGuia && bloqueGuia ? [p.fotoGuia] : [] };
 }
 
 /** Un pago de Wompi que Felipe tiene que mirar a mano. */
@@ -880,7 +893,7 @@ export function cuerpoResend(correo, { from, emailFelipe, sinFoto = false }) {
     attachments = [{ path: foto[1], filename: "felipe-vergel.jpg", content_id: "cabecera" }];
     html = html.replace(foto[0], 'src="cid:cabecera"');
   }
-  // Comprobante de la transferencia (solo en el aviso a Felipe).
+  // Comprobante de la transferencia (en el aviso a Felipe) o foto de la guía (al cliente, cid:guia).
   if (correo.adjuntos && correo.adjuntos.length) attachments = [...(attachments || []), ...correo.adjuntos];
   return {
     from,
@@ -1016,6 +1029,8 @@ export const LIMITES = {
   opinion: { ip: 6, destinatario: 4, global: 40, ventanaMs: 60 * 60 * 1000 },
   // datos-envio.js (el cliente llena sus datos). "destinatario" es el pedido.
   datosEnvio: { ip: 40, destinatario: 20, global: 400, ventanaMs: 60 * 60 * 1000 },
+  // app-ventas: correo con la foto de la guía. "destinatario" es el pedido.
+  appGuia: { ip: 60, destinatario: 12, global: 150, ventanaMs: 60 * 60 * 1000 },
   // app-ventas: pedir código y escribirlo. El tope por código (5 intentos) lo cuida la base.
   appEntrar: { ip: 10, destinatario: 8, global: 200, ventanaMs: 60 * 60 * 1000 },
   appVerificar: { ip: 30, destinatario: 30, global: 2000, ventanaMs: 60 * 60 * 1000 }

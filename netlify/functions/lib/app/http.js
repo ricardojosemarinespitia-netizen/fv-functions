@@ -17,12 +17,13 @@ import { clavesVapid, altaPush, bajaPush } from "./push.js";
 import * as D from "./datos.js";
 
 const MAX_CUERPO = 32 * 1024;
+const MAX_CUERPO_FOTO = Math.ceil(D.MAX_FOTO * 1.34) + 16 * 1024; // solo pedido-guia; Netlify corta en 6 MB
 const P = "/rest/v1/pedidos";
 const G = "/rest/v1/gastos";
 const PUBLICAS = { entrar: "POST", verificar: "POST" };
 const PRIVADAS = {
   pedidos: "GET", gastos: "GET", resumen: "GET", "push-clave": "GET",
-  "pedido-nuevo": "POST", "pedido-estado": "POST", "pedido-editar": "POST", "pedido-enlace": "POST", "pedido-quitar": "POST",
+  "pedido-nuevo": "POST", "pedido-estado": "POST", "pedido-editar": "POST", "pedido-enlace": "POST", "pedido-guia": "POST", "pedido-quitar": "POST",
   "gasto-nuevo": "POST", "gasto-borrar": "POST", "push-alta": "POST", "push-baja": "POST"
 };
 
@@ -64,7 +65,7 @@ export async function procesarApp(req, deps) {
       if (!ctx.correo) throw falla(401, "sesion", "Tu sesión venció. Entra de nuevo.");
     }
     if (metodo === "POST") {
-      if (Buffer.byteLength(req.cuerpo || "") > MAX_CUERPO) throw falla(400, "muy-grande", "Eso es demasiado largo.");
+      if (Buffer.byteLength(req.cuerpo || "") > (accion === "pedido-guia" ? MAX_CUERPO_FOTO : MAX_CUERPO)) throw falla(400, "muy-grande", "Eso es demasiado largo.");
       try { ctx.b = JSON.parse(req.cuerpo); } catch { ctx.b = null; }
       if (!ctx.b || typeof ctx.b !== "object" || Array.isArray(ctx.b)) throw falla(400, "json-invalido", "No se entendió lo que se envió.");
     }
@@ -192,6 +193,7 @@ const ACCIONES = {
     const envio = {};
     if (b.transportadora !== undefined) envio.transportadora = D.texto(b.transportadora, 60, "la transportadora");
     if (b.guia !== undefined) envio.guia = D.texto(b.guia, 40, "la guía");
+    else if (estado === "despachado" && envio.transportadora) envio.guia = null; // otro despacho sin guía no hereda la anterior
     if (Object.keys(envio).length && estado !== "despachado") throw new D.Falta("La guía solo va al despachar.");
     if (estado === desde && estado !== "despachado") throw new D.Falta("El pedido ya está en ese paso.");
     const f = await filaObligada(c, "id", id);
@@ -222,6 +224,41 @@ const ACCIONES = {
     return { pedido: await pedidoDe(c, nueva), correo };
   },
 
+  /**
+   * «Analizar guía»: guarda transportadora y guía, despacha si faltaba y le manda al cliente la foto con los datos.
+   * La foto y lo transcrito solo pasan hacia el correo de ESE cliente: no se guardan ni se registran.
+   * Repetir la misma guía (doble toque o respuesta perdida) no cambia nada dos veces ni repite el correo.
+   */
+  async "pedido-guia"(c) {
+    const b = c.b, id = D.uuid(b.id, "el pedido"), desde = D.uno(b.desde, ["en_produccion", "despachado"], "el estado anterior");
+    const transportadora = D.texto(b.transportadora, 60, "la transportadora", { obligatorio: true }), guia = D.guia(b.guia);
+    if (transportadora.toLowerCase() === D.EN_PERSONA.toLowerCase()) throw new D.Falta("Una entrega en persona no lleva guía.");
+    const l = b.leido && typeof b.leido === "object" ? b.leido : {};
+    const leido = { destinatario: D.texto(l.destinatario, 100, "el destinatario"), ciudad: D.texto(l.ciudad, 80, "la ciudad"), direccion: D.texto(l.direccion, 200, "la dirección"), fecha: l.fecha ? D.fecha(l.fecha) : null };
+    const foto = D.fotoJpeg(b.foto), f = await filaObligada(c, "id", id);
+    const cambio409 = async (x) => falla(409, "ya-cambio", "Este pedido ya había cambiado. Mira cómo quedó.", { pedido: await pedidoDe(c, x) });
+    const esEsta = (x) => x.estado === "despachado" && x.guia === guia && x.transportadora === transportadora;
+    const repetida = esEsta(f);
+    if (!repetida) {
+      if (f.estado !== desde || (desde === "despachado" && f.guia)) throw await cambio409(f);
+      if (f.transportadora === D.EN_PERSONA) throw new D.Falta("Este pedido se entrega en persona. Cámbialo primero en «Editar».");
+    }
+    const completo = repetida || desde === "despachado" ? [] : [[String(f.cliente_telefono || "").replace(/\D/g, "").length >= 7, "celular"], [f.ciudad, "ciudad"], [f.direccion, "dirección"]];
+    const falta = [[f.cliente_email, "correo"], ...completo].filter((x) => !x[0]).map((x) => x[1]);
+    if (falta.length) throw falla(400, "faltan-datos", `Para enviarlo falta: ${falta.join(", ")}.`);
+    if (!(await dentroDelLimite("appGuia", c.ip, id, { store: c.rlStore, ahora: c.ahora }))) throw falla(429, "muchos-intentos", "Muchos envíos seguidos. Espera una hora.");
+    let nueva = f;
+    if (!repetida) {
+      nueva = await parchar(c, `${P}?id=eq.${id}&estado=eq.${desde}${desde === "despachado" ? "&guia=is.null" : ""}`, { ...D.tiempos(f, "despachado", new Date(c.ahora).toISOString()), estado: "despachado", transportadora, guia, cambio_id: crypto.randomUUID() });
+      if (!nueva) {
+        nueva = await filaObligada(c, "id", id);
+        if (!esEsta(nueva)) throw await cambio409(nueva);
+      }
+    }
+    const correo = await avisarDespacho(c, nueva, { leido, fotoGuia: { filename: `guia-${guia}.jpg`, content: foto, content_id: "guia" } });
+    return { pedido: await pedidoDe(c, nueva), correo };
+  },
+
   async "pedido-editar"(c) {
     const b = c.b, f = await filaObligada(c, "id", D.uuid(b.id, "el pedido")), hay = (k) => b[k] !== undefined;
     if (hay("estado")) throw new D.Falta("El estado se cambia con su botón.");
@@ -231,7 +268,11 @@ const ACCIONES = {
     if (hay("celular")) cambios.cliente_telefono = D.texto(b.celular, 30, "el celular");
     if (hay("correo")) cambios.cliente_email = D.correo(b.correo);
     if (hay("direccion")) cambios.direccion = D.texto(b.direccion, 200, "la dirección");
-    if (hay("ciudad")) cambios.ciudad = D.texto(b.ciudad, 80, "la ciudad");
+    if (hay("ciudad")) {
+      cambios.ciudad = D.texto(b.ciudad, 80, "la ciudad");
+      // El departamento de la compra web es el de la ciudad vieja: con otra ciudad hay que decir cuál es.
+      if (f.departamento && cambios.ciudad && cambios.ciudad !== f.ciudad && !/,/.test(cambios.ciudad) && !/^bogot/i.test(cambios.ciudad)) throw new D.Falta("Escribe la ciudad con su departamento. Por ejemplo: Cali, Valle del Cauca.");
+    }
     if (hay("notas")) cambios.notas = D.texto(b.notas, 600, "las notas", { multi: true });
     if (hay("en_persona")) {
       // Al quitarla solo se borra ese texto: una transportadora de verdad no se toca.
@@ -373,7 +414,7 @@ const ACCIONES = {
 };
 
 /** «Tu pieza va en camino». Solo llama aquí quien ganó el cambio de estado. */
-async function avisarDespacho(c, nueva) {
+async function avisarDespacho(c, nueva, conGuia = {}) {
   if (!nueva.cliente_email) return "sin-correo";
   const huella = crypto.createHash("sha256").update([nueva.cliente_email, nueva.transportadora, nueva.guia].join("|")).digest("hex").slice(0, 16);
   if (nueva.aviso_despacho === huella) return "no"; // ya recibió este mismo aviso
@@ -381,7 +422,7 @@ async function avisarDespacho(c, nueva) {
     const f = await filaObligada(c, "id", nueva.id, "*");
     const p = pedidoParaCorreo(f, await leerItems(c.db, [f], { fetchFn: c.dbFetch }));
     if (!p.cart.length) return "fallo";
-    const e = await enviarCorreos("despachada", { ...p, transportadora: nueva.transportadora || "", guia: nueva.guia || "" }, { env: c.env, fetchFn: c.fetchFn, clave: `despachada-${nueva.referencia}-${huella}` });
+    const e = await enviarCorreos("despachada", { ...p, transportadora: nueva.transportadora || "", guia: nueva.guia || "", ...conGuia }, { env: c.env, fetchFn: c.fetchFn, clave: `despachada-${nueva.referencia}-${huella}` });
     if (!e.cliente || !e.cliente.ok) return "fallo";
     if (c.alEnviar) c.alEnviar(e);
     await sbFetch(c.db, `${P}?id=eq.${nueva.id}`, { method: "PATCH", prefer: "return=minimal", body: { aviso_despacho: huella }, fetchFn: c.dbFetch });

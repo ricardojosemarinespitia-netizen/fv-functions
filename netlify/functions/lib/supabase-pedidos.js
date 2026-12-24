@@ -177,7 +177,7 @@ export function pedidoParaCorreo(fila, items) {
   return limpiarPedido({
     ...(web || {}),
     ref: fila.referencia, fullName: fila.cliente_nombre, email: fila.cliente_email, phone: fila.cliente_telefono,
-    address: fila.direccion, city: fila.ciudad, department: fila.departamento, zipCode: fila.codigo_postal,
+    address: fila.direccion, city: fila.ciudad, department: /,/.test(fila.ciudad || "") ? null : fila.departamento, // «Cali, Valle» ya lo trae zipCode: fila.codigo_postal,
     // Las notas de la app son de Felipe: al cliente solo le vuelve lo que él mismo escribió en la web.
     notes: web ? web.notes : "",
     discountCode: fila.codigo_descuento, discountAmount: fila.descuento, subtotal: fila.subtotal, shipping: fila.envio, total: fila.total,
