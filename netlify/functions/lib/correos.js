@@ -45,6 +45,8 @@ export const EMAIL_FELIPE_DEFECTO = "felipevergelarteenvidrio@gmail.com";
 export const FROM_DEFECTO = "Felipe Vergel <pedidos@felipevergel.com>";
 export const RESEND_URL = "https://api.resend.com/emails";
 export const TIPOS = ["pedido", "club"];
+// Llave Bre-B de Felipe: la misma de FV_TRANSF en products.js.
+export const LLAVE_BREB = "@felipe737";
 
 const RE_REF = /^FV-\d{10,16}-[A-Z0-9]{1,12}$/;
 const RE_CODIGO = /^FV15-[A-Z0-9]{7}$/;
@@ -135,7 +137,9 @@ const CAMPOS_PEDIDO = [
   "zipCode", "notes", "deliveryMethod", "paymentMethod", "discountCode",
   "discountAmount", "subtotal", "shipping", "total", "cart",
   // Black Friday (informativos; el servidor los recalcula igual)
-  "subtotalLista", "descuentoBF", "bfPct"
+  "subtotalLista", "descuentoBF", "bfPct",
+  // "transferencia" = paga por llave Bre-B (paymentMethod sigue siendo "whatsapp": no pasa por Wompi)
+  "formaPago"
 ];
 const CAMPOS_ITEM = ["id", "qty", "sku", "name", "color", "price", "precioLista"];
 const CAMPOS_CLUB = ["nombre", "email", "codigo", "via"];
@@ -193,6 +197,9 @@ export function validarPedido(datos) {
   const deliveryMethod = textoOpcional(datos, "deliveryMethod", 30, err) || "domicilio";
   if (!METODOS_ENTREGA.includes(deliveryMethod)) err.push("deliveryMethod: valor no permitido");
 
+  const formaPago = textoOpcional(datos, "formaPago", 20, err);
+  if (formaPago && (formaPago !== "transferencia" || paymentMethod !== "whatsapp")) err.push("formaPago: valor no permitido");
+
   const cart = [];
   if (!Array.isArray(datos.cart) || datos.cart.length < 1 || datos.cart.length > 30) {
     err.push("cart: debe tener entre 1 y 30 piezas");
@@ -218,7 +225,7 @@ export function validarPedido(datos) {
 
   // Se evalúan ANTES de mirar `err`, para que un campo malo también rechace.
   const limpio = {
-    ref, fullName, email, cart, paymentMethod, deliveryMethod,
+    ref, fullName, email, cart, paymentMethod, deliveryMethod, formaPago,
     phone: textoOpcional(datos, "phone", 30, err, { sinEnlaces: true }),
     docId: textoOpcional(datos, "docId", 30, err, { sinEnlaces: true }),
     address: textoOpcional(datos, "address", 200, err, { sinEnlaces: true }),
@@ -284,6 +291,7 @@ export function limpiarPedido(p) {
     notes: bloque(p.notes, 600),
     deliveryMethod: linea(p.deliveryMethod, 30),
     paymentMethod: linea(p.paymentMethod, 30),
+    formaPago: p.formaPago === "transferencia" ? "transferencia" : "",
     discountCode: linea(p.discountCode, 20),
     discountAmount: entero(p.discountAmount),
     subtotal: entero(p.subtotal),
@@ -317,7 +325,7 @@ export function recalcularPedido(p, env, { vipValido = false, circuloValido = fa
   const esCirculo = RE_CODIGO_CIRCULO.test(p.discountCode || "");
   // FV15: formato válido = se aplica (igual que la pantalla; Felipe confirma
   // por WhatsApp). FV20 y FV10: solo si Supabase los dio por válidos.
-  const r = recalcularTotal(ids.map((id, k) => ({ id, qty: p.cart[k].qty })), p.deliveryMethod, !esVip && !esCirculo && !!p.discountCode, bf, { vip: esVip && vipValido, circulo: esCirculo && circuloValido });
+  const r = recalcularTotal(ids.map((id, k) => ({ id, qty: p.cart[k].qty })), p.deliveryMethod, !esVip && !esCirculo && !!p.discountCode, bf, { vip: esVip && vipValido, circulo: esCirculo && circuloValido, transferencia: p.formaPago === "transferencia" });
   const cart = r.lineas.map((l, k) => ({
     id: l.id, qty: l.qty, sku: l.sku, name: l.nombre, color: p.cart[k].color, price: l.precio, precioLista: l.precioLista
   }));
@@ -326,7 +334,7 @@ export function recalcularPedido(p, env, { vipValido = false, circuloValido = fa
     cart,
     subtotal: r.subtotal,
     discountAmount: r.descuento,
-    discountCode: r.descuento > 0 ? p.discountCode : "",
+    discountCode: r.descuento > 0 && r.tipoDescuento !== "transferencia" ? p.discountCode : "",
     shipping: r.envio,
     total: r.total,
     subtotalLista: r.subtotalLista,
@@ -407,10 +415,11 @@ function lineasTexto(cart) {
 }
 
 function datosDerivados(p, opts) {
-  const esWhatsApp = p.paymentMethod === "whatsapp";
+  const esTransf = p.formaPago === "transferencia";
+  const esWhatsApp = p.paymentMethod === "whatsapp" && !esTransf;
   return {
-    esWhatsApp,
-    metodoPago: esWhatsApp ? "WhatsApp (pago por confirmar)" : "PSE / Wompi",
+    esWhatsApp, esTransf,
+    metodoPago: esTransf ? (opts && opts.pagoAprobado ? "Transferencia (pago aprobado)" : "Transferencia con llave (por verificar)") : esWhatsApp ? "WhatsApp (pago por confirmar)" : "PSE / Wompi",
     metodoEntrega: p.deliveryMethod === "bucaramanga" ? "Envío gratis · Zona metropolitana de Bucaramanga" : "Envío a domicilio",
     entrega: [p.address, p.city, p.department, p.zipCode ? "CP " + p.zipCode : ""].filter(Boolean).join(", "),
     fecha: fechaHoy(opts && opts.now)
@@ -458,7 +467,7 @@ function tarjetaPieza(i) {
 }
 
 /** Arma un correo completo con el diseño nuevo. Todo lo que entra ya viene escapado. */
-function disenar({ asunto, cab, alt, eyebrow, saludo, intro, piezas = "", filas = "", extra = "", cierre = "", botones = [], firma = true, pie }) {
+function disenar({ asunto, cab, alt, eyebrow, saludo, intro, piezas = "", filas = "", extra = "", cierre = "", botones = [], firma = true, pie, pieEnlaces = true }) {
   const td = (c, st, bg = C.fondo) => `<tr><td align="center" bgcolor="${bg}" style="background-color:${bg};${st}">${c}</td></tr>`;
   let c = "";
   c += td(eyebrow, `padding:38px 40px 0;font-family:${SANS};font-size:12px;font-weight:bold;letter-spacing:5px;color:${C.terracota};`);
@@ -470,7 +479,7 @@ function disenar({ asunto, cab, alt, eyebrow, saludo, intro, piezas = "", filas 
   if (cierre) c += td(cierre, `padding:2px 52px 34px;font-family:${SERIF};font-style:italic;font-size:26px;line-height:1.35;color:${C.crema};`);
   if (botones.length) c += td(botones.map(([t, u]) => `<span style="display:block;padding-bottom:14px;">${boton2(t, u)}</span>`).join(""), "padding:0 24px 24px;");
   if (firma) c += td(`<span style="font-family:${SANS};font-size:17px;color:${C.rosa};">Con cari&ntilde;o,</span><br><span style="font-family:${SERIF};color:${C.crema};font-style:italic;font-size:44px;line-height:1.2;">Felipe</span>`, "padding:6px 40px 38px;");
-  c += td(`${pie}<br><span style="letter-spacing:2px;">Felipe Vergel &middot; Arte en Vidrio &middot; Floridablanca, Santander</span><br><a href="https://wa.me/573116214726" style="color:${C.rosa};">WhatsApp 311 621 4726</a>&nbsp;&middot;&nbsp;<a href="mailto:${EMAIL_FELIPE_DEFECTO}" style="color:${C.rosa};">${EMAIL_FELIPE_DEFECTO}</a>`, `padding:22px 32px;font-family:${SANS};font-size:12px;line-height:1.8;color:${C.suave};`, "#2a1218");
+  c += td(`${pie}<br><span style="letter-spacing:2px;">Felipe Vergel &middot; Arte en Vidrio &middot; Floridablanca, Santander</span>${pieEnlaces ? `<br><a href="https://wa.me/573116214726" style="color:${C.rosa};">WhatsApp 311 621 4726</a>&nbsp;&middot;&nbsp;<a href="mailto:${EMAIL_FELIPE_DEFECTO}" style="color:${C.rosa};">${EMAIL_FELIPE_DEFECTO}</a>` : ""}`, `padding:22px 32px;font-family:${SANS};font-size:12px;line-height:1.8;color:${C.suave};`, "#2a1218");
   return `<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>${esc(asunto)}</title></head>
 <body style="margin:0;padding:0;background-color:#2a1218;">
@@ -485,13 +494,20 @@ ${c}
 /** Correo de confirmación al cliente. */
 function correoPedidoCliente(p, opts) {
   const d = datosDerivados(p, opts);
-  const asunto = d.esWhatsApp ? `Recibimos tu pedido · ${p.ref}` : `Tu pedido está confirmado · ${p.ref}`;
+  const aprobado = !!(opts && opts.pagoAprobado);
+  const porPagar = d.esTransf && !aprobado;
+  const asunto = porPagar ? `Tu pedido está reservado · ${p.ref}` : aprobado ? `¡Venta aprobada! Tu pago llegó · ${p.ref}` : d.esWhatsApp ? `Recibimos tu pedido · ${p.ref}` : `Tu pedido está confirmado · ${p.ref}`;
   const nombre = esc(primerNombre(p.fullName));
-  const intro = d.esWhatsApp
+  const crema = (t) => `<b style="color:${C.crema};">${t}</b>`;
+  const intro = porPagar
+    ? `Tu pieza qued&oacute; reservada. Transfiere ${crema(fmt(p.total))} a la llave Bre-B ${crema(LLAVE_BREB)} desde la app de tu banco y adjunta el comprobante en la p&aacute;gina. Apenas vea el pago, te confirmo la compra.`
+    : aprobado
+    ? `Tu pago lleg&oacute; y tu compra qued&oacute; aprobada. Tu pieza entra al taller y estar&aacute; lista en aproximadamente ${crema("8 d&iacute;as h&aacute;biles")}. La preparo con mucho cari&ntilde;o para ti.`
+    : d.esWhatsApp
     ? `Recibimos tu solicitud de pedido. Te escribir&eacute; por WhatsApp para confirmar el pago y coordinar la entrega. Una vez confirmado, tu pieza estar&aacute; lista en aproximadamente <b style="color:${C.crema};">8 d&iacute;as h&aacute;biles</b>, y la preparo con mucho cari&ntilde;o.`
     : `Tu pedido fue confirmado y tu pieza entra hoy al taller. Estar&aacute; lista en aproximadamente <b style="color:${C.crema};">8 d&iacute;as h&aacute;biles</b>. La estoy alistando con mucho cari&ntilde;o para ti.`;
   const bf = p.descuentoBF > 0 ? ["Precio de lista &middot; Black Friday " + esc(p.bfPct) + "&nbsp;%", `${fmt(p.subtotalLista)} &middot; -${fmt(p.descuentoBF)}`] : null;
-  const desc = p.discountAmount > 0 ? ["Descuento" + (p.discountCode ? " (" + esc(p.discountCode) + ")" : ""), `<span style="color:${C.terracota};">-${fmt(p.discountAmount)}</span>`] : null;
+  const desc = p.discountAmount > 0 ? [p.formaPago === "transferencia" ? (/^FV10/.test(p.discountCode) ? "Primera compra 10&nbsp;% + transferencia 4&nbsp;%" : p.discountCode ? "Descuento (" + esc(p.discountCode) + ")" : "Transferencia 4&nbsp;%") : "Descuento" + (p.discountCode ? " (" + esc(p.discountCode) + ")" : ""), `<span style="color:${C.terracota};">-${fmt(p.discountAmount)}</span>`] : null;
   const filas = filas2([
     bf, ["Subtotal", fmt(p.subtotal)], desc,
     ["Env&iacute;o", p.shipping > 0 ? fmt(p.shipping) : "Gratis"],
@@ -502,7 +518,11 @@ function correoPedidoCliente(p, opts) {
   ]);
   const texto =
     `Hola ${p.fullName},\n\n` +
-    (d.esWhatsApp
+    (porPagar
+      ? `Tu pieza quedó reservada. Transfiere ${fmt(p.total)} a la llave Bre-B ${LLAVE_BREB} desde la app de tu banco y adjunta el comprobante en la página. Apenas Felipe vea el pago, te confirmamos la compra.\n\n`
+      : aprobado
+      ? "Tu pago llegó y tu compra quedó aprobada. Tu pieza entra al taller y estará lista en aproximadamente 8 días hábiles.\n\n"
+      : d.esWhatsApp
       ? "Recibimos tu solicitud de pedido. Felipe te escribirá por WhatsApp para confirmar el pago y coordinar la entrega. Una vez confirmado, tu pieza estará lista en aproximadamente 8 días hábiles.\n\n"
       : "Tu pedido fue confirmado. Tu pieza entra al taller hoy y estará lista en aproximadamente 8 días hábiles.\n\n") +
     `Referencia: ${p.ref}\n${lineasTexto(p.cart)}\n\n` +
@@ -514,7 +534,7 @@ function correoPedidoCliente(p, opts) {
     `\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726 · ${EMAIL_FELIPE_DEFECTO}\n`;
   const html = disenar({
     asunto, cab: urlCabecera("compra", p.cart[0]), alt: `${p.cart[0].name}, vidrio hecho a mano por Felipe Vergel`,
-    eyebrow: "PEDIDO " + esc(p.ref), saludo: nombre ? `${nombre}, &iexcl;qu&eacute; alegr&iacute;a!` : "&iexcl;Qu&eacute; alegr&iacute;a!",
+    eyebrow: "PEDIDO " + esc(p.ref), saludo: porPagar ? (nombre ? `${nombre}, ya casi es tuya` : "Ya casi es tuya") : nombre ? `${nombre}, &iexcl;qu&eacute; alegr&iacute;a!` : "&iexcl;Qu&eacute; alegr&iacute;a!",
     intro, piezas: p.cart.map(tarjetaPieza).join(""), filas,
     cierre: "Gracias por dejar que mi vidrio ilumine tu casa.",
     botones: [["H&Aacute;BLAME POR WHATSAPP", "https://wa.me/573116214726"], ["VER EL CAT&Aacute;LOGO", SITIO + "/#catalogo"]],
@@ -526,7 +546,7 @@ function correoPedidoCliente(p, opts) {
 /** Aviso de nuevo pedido para Felipe. */
 function correoPedidoFelipe(p, opts) {
   const d = datosDerivados(p, opts);
-  const etiqueta = opts && opts.pagoConfirmado ? "Nuevo pedido (pago confirmado)" : d.esWhatsApp ? "Pedido por WhatsApp" : "Nuevo pedido";
+  const etiqueta = opts && opts.pagoConfirmado ? "Nuevo pedido (pago confirmado)" : d.esTransf ? "Pedido por transferencia (falta el pago)" : d.esWhatsApp ? "Pedido por WhatsApp" : "Nuevo pedido";
   const asunto = `${etiqueta} · ${p.ref} · ${fmt(p.total)}`;
   const aviso = p.avisoTotalNavegador
     ? ["Ojo", `<span style="color:${C.terracota};">En la pantalla del cliente el total era ${fmt(p.avisoTotalNavegador)}; el cat&aacute;logo del servidor da ${fmt(p.total)}. Conf&iacute;rmalo con el cliente.</span>`]
@@ -560,11 +580,11 @@ function correoPedidoFelipe(p, opts) {
     ? ["ESCRIBIRLE AL CLIENTE", "https://wa.me/57" + tel]
     : ["RESPONDER POR CORREO", "mailto:" + esc(p.email)];
   const nombre = esc(primerNombre(p.fullName)) || "tu cliente";
-  const titulo = opts && opts.pagoConfirmado ? "&iexcl;Pago confirmado, Felipe!" : d.esWhatsApp ? "&iexcl;Te lleg&oacute; un pedido, Felipe!" : "&iexcl;Felicitaciones, Felipe!";
+  const titulo = opts && opts.pagoConfirmado ? "&iexcl;Pago confirmado, Felipe!" : d.esWhatsApp || d.esTransf ? "&iexcl;Te lleg&oacute; un pedido, Felipe!" : "&iexcl;Felicitaciones, Felipe!";
   const html = disenar({
     asunto, cab: urlCabecera("venta", p.cart[0]), alt: `${p.cart[0].name}, vidrio hecho a mano`,
     eyebrow: esc(etiqueta).toUpperCase(), saludo: titulo,
-    intro: `<b style="color:${C.crema};">${esc(p.fullName)}</b> eligi&oacute; ${p.cart.length > 1 ? "varias de tus piezas" : "una de tus piezas"} por ${fmt(p.total)}. Algo hecho por tus manos va a iluminar una casa nueva. Escr&iacute;bele a ${nombre} para darle las gracias y coordinar el env&iacute;o.`,
+    intro: `<b style="color:${C.crema};">${esc(p.fullName)}</b> eligi&oacute; ${p.cart.length > 1 ? "varias de tus piezas" : "una de tus piezas"} por ${fmt(p.total)}. Algo hecho por tus manos va a iluminar una casa nueva. ${d.esTransf ? "A&uacute;n no ha pagado: cuando mande el comprobante te llega otro correo para revisar y aprobar la venta." : `Escr&iacute;bele a ${nombre} para darle las gracias y coordinar el env&iacute;o.`}`,
     piezas: p.cart.map(tarjetaPieza).join(""), filas,
     botones: [botonCliente], firma: false,
     pie: "Aviso interno para Felipe Vergel. Quien responda este correo le escribe directo al cliente."
@@ -688,11 +708,88 @@ Descuento: ${esFV10 ? "10 %" : "20 %"}
   return { rol: "felipe", to: null, subject: asunto, html, text: texto, replyToCliente: c.email };
 }
 
+/** El cliente ya mandó el comprobante: Felipe revisa su banco y aprueba. */
+function correoTransferenciaFelipe(p, opts) {
+  const d = datosDerivados(p, opts);
+  const asunto = `Revisa este pago y aprueba la venta · ${fmt(p.total)} · ${p.ref}`;
+  const nombre = esc(primerNombre(p.fullName)) || "tu cliente";
+  const tel = String(p.phone || "").replace(/\D/g, "").replace(/^57(?=3\d{9}$)/, "");
+  const html = disenar({
+    // Cabecera propia: las cab-venta-* llevan escrito «¡Felicitaciones, nueva venta!» y aquí todavía no hay venta.
+    asunto, cab: CORREOS_IMG + "cab-revisar.jpg" + V_IMG, alt: "Hay un pago por revisar",
+    eyebrow: "PAGO POR VERIFICAR", saludo: "Felipe, revisa tu cuenta",
+    intro: `<b style="color:${C.crema};">${esc(p.fullName)}</b> dice que te transfiri&oacute; <b style="color:${C.crema};">${fmt(p.total)}</b> a tu llave ${LLAVE_BREB}. Abre la app de tu banco y confirma que el dinero lleg&oacute;. Si ya est&aacute;, aprueba la venta y le avisamos a ${nombre}.`,
+    piezas: p.cart.map(tarjetaPieza).join(""),
+    filas: filas2([
+      ["Debe haber llegado", `<b style="font-size:22px;">${fmt(p.total)}</b>`],
+      ["Pedido", esc(p.ref)],
+      ["Cliente", esc(p.fullName)],
+      ["C&eacute;dula / NIT", esc(p.docId) || "&mdash;"],
+      ["Tel&eacute;fono", esc(p.phone) || "&mdash;"],
+      ["Entrega", esc(d.entrega) || "&mdash;"],
+      ["Comprobante", "Va adjunto en este correo"]
+    ]),
+    botones: [["APROBAR VENTA", esc(opts.urlAprobar)], /^3\d{9}$/.test(tel) ? ["ESCRIBIRLE AL CLIENTE", "https://wa.me/57" + tel] : ["ESCRIBIRLE AL CLIENTE", "mailto:" + esc(p.email)]],
+    firma: false,
+    pie: "No apruebes solo con la foto del comprobante: revisa que el dinero est&eacute; en tu cuenta."
+  });
+  const text = `Felipe, revisa tu cuenta\n\n${p.fullName} dice que te transfirió ${fmt(p.total)} a tu llave ${LLAVE_BREB}.\nPedido: ${p.ref}\nTeléfono: ${p.phone || "—"}\n\n${lineasTexto(p.cart)}\n\nCuando veas el dinero en tu banco, aprueba la venta aquí:\n${opts.urlAprobar}\n\nNo apruebes solo con la foto del comprobante.\n`;
+  return { rol: "felipe", to: null, subject: asunto, html, text, replyToCliente: p.email, adjuntos: opts.comprobante ? [opts.comprobante] : [] };
+}
+
+/** Tu pieza va en camino. p trae además transportadora y guia (app de ventas). */
+function correoDespachadaCliente(p) {
+  const nombre = esc(primerNombre(p.fullName));
+  const varias = p.cart.length > 1 || p.cart.some((i) => i.qty > 1);
+  const enPersona = /^entrega en persona$/i.test(p.transportadora || "");
+  const asunto = `${varias ? "Tus piezas van" : "Tu pieza va"} en camino · ${p.ref}`;
+  const crema = (t) => `<b style="color:${C.crema};">${t}</b>`;
+  const entrega = [p.address, p.city, p.department].filter(Boolean).join(", ");
+  const que = varias ? "Tus piezas ya salieron" : "Tu pieza ya sali&oacute;";
+  const intro = enPersona
+    ? `${que} del taller y te ${varias ? "las" : "la"} entregamos en persona.`
+    : `${que} del taller${p.transportadora ? ` con ${crema(esc(p.transportadora))}` : ""}.${p.guia ? ` Tu n&uacute;mero de gu&iacute;a es ${crema(esc(p.guia))}: con &eacute;l puedes seguir el env&iacute;o en la p&aacute;gina de la transportadora.` : ""}`;
+  const html = disenar({
+    asunto, cab: urlCabecera("compra", p.cart[0]), alt: `${p.cart[0].name}, vidrio hecho a mano por Felipe Vergel`,
+    eyebrow: "PEDIDO " + esc(p.ref), saludo: `${nombre ? nombre + ", " : ""}${varias ? "van" : "va"} en camino`,
+    intro, piezas: p.cart.map(tarjetaPieza).join(""),
+    filas: filas2([
+      p.transportadora ? [enPersona ? "Entrega" : "Transportadora", esc(p.transportadora)] : null,
+      p.guia ? ["Gu&iacute;a", `<b style="font-size:22px;">${esc(p.guia)}</b>`] : null,
+      entrega ? ["Direcci&oacute;n", esc(entrega)] : null
+    ]),
+    cierre: varias ? "Al recibirlas, &aacute;brelas con calma: son vidrio hecho a mano." : "Al recibirla, &aacute;brela con calma: es vidrio hecho a mano.",
+    botones: [["H&Aacute;BLAME POR WHATSAPP", "https://wa.me/573116214726"]],
+    pie: "Guarda este correo: aqu&iacute; est&aacute;n los datos de tu env&iacute;o.", pieEnlaces: false
+  });
+  const text = `Hola ${p.fullName},\n\n${varias ? "Tus piezas ya salieron" : "Tu pieza ya salió"} del taller.\n\nPedido: ${p.ref}\n` +
+    (p.transportadora ? `${enPersona ? "Entrega" : "Transportadora"}: ${p.transportadora}\n` : "") + (p.guia ? `Guía: ${p.guia}\n` : "") + (entrega ? `Dirección: ${entrega}\n` : "") +
+    `\n${lineasTexto(p.cart)}\n\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726\n`;
+  return { rol: "cliente", to: p.email, subject: asunto, html, text };
+}
+
+/** Código para entrar a la app de ventas. Solo lo dispara la función app-ventas. */
+function correoCodigoApp(c) {
+  const asunto = "Tu código para entrar al taller";
+  const html = disenar({
+    asunto, cab: CORREOS_IMG + "cab-codigo.jpg" + V_IMG, alt: "Felipe Vergel, arte en vidrio",
+    eyebrow: "APP DE VENTAS", saludo: "Tu c&oacute;digo para entrar",
+    intro: "Escr&iacute;belo en la app. Sirve una sola vez y vence en 10 minutos.",
+    extra: `<div style="font-family:${SANS};font-size:44px;letter-spacing:12px;font-weight:700;color:${C.crema};background-color:${P2};padding:24px 12px 24px 24px;">${esc(c.codigo)}</div>`,
+    firma: false, pie: "Si no lo pediste t&uacute;, no hagas nada y no se lo des a nadie.", pieEnlaces: false
+  });
+  return { rol: "cliente", to: c.email, subject: asunto, html, text: `Tu código para entrar al taller: ${c.codigo}\n\nSirve una sola vez y vence en 10 minutos. Si no lo pediste tú, no se lo des a nadie.\n` };
+}
+
 /** Arma los correos de un tipo. Los datos ya deben venir validados/limpios. */
 export function construirCorreos(tipo, datos, opts = {}) {
   if (tipo === "pedido") return [correoPedidoFelipe(datos, opts), correoPedidoCliente(datos, opts)];
   if (tipo === "club") return [correoClubCliente(datos, opts), correoClubFelipe(datos)];
   if (tipo === "vip") return [correoVipCliente(datos), correoVipFelipe(datos)];
+  if (tipo === "transferencia") return [correoTransferenciaFelipe(datos, opts)];
+  if (tipo === "aprobada") return [correoPedidoCliente(datos, { ...opts, pagoAprobado: true })];
+  if (tipo === "despachada") return [correoDespachadaCliente(datos)];
+  if (tipo === "codigo-app") return [correoCodigoApp(datos)];
   throw new Error("tipo desconocido: " + tipo);
 }
 
@@ -713,6 +810,8 @@ export function cuerpoResend(correo, { from, emailFelipe, sinFoto = false }) {
     attachments = [{ path: foto[1], filename: "felipe-vergel.jpg", content_id: "cabecera" }];
     html = html.replace(foto[0], 'src="cid:cabecera"');
   }
+  // Comprobante de la transferencia (solo en el aviso a Felipe).
+  if (correo.adjuntos && correo.adjuntos.length) attachments = [...(attachments || []), ...correo.adjuntos];
   return {
     from,
     to: para,
@@ -738,7 +837,7 @@ export async function enviarResend(correo, { fetchFn = fetch, apiKey, from, emai
     // 409 con Idempotency-Key = ese mismo correo ya salió (navegador + webhook): no es error.
     if (r.status === 409 && idempotencyKey) return { duplicado: true };
     // Si Resend rechaza el correo con la foto adjunta, sale igual con la foto enlazada: nunca se pierde el correo.
-    if (!r.ok && cuerpo.attachments && (r.status === 400 || r.status === 413 || r.status === 422)) {
+    if (!r.ok && !sinFoto && cuerpo.attachments && (r.status === 400 || r.status === 413 || r.status === 422)) {
       console.error("correos: Resend rechazó la foto adjunta (" + r.status + "); se envía con la foto enlazada");
       return await enviarResend(correo, { fetchFn, apiKey, from, emailFelipe, idempotencyKey: idempotencyKey ? idempotencyKey + "-sf" : undefined, timeoutMs, sinFoto: true });
     }
@@ -778,9 +877,11 @@ export async function enviarCorreos(tipo, datos, deps = {}) {
   const correos = construirCorreos(tipo, datos, {
     now: deps.now,
     pagoConfirmado: deps.pagoConfirmado,
+    urlAprobar: deps.urlAprobar,
+    comprobante: deps.comprobante,
     blackFriday: configBlackFriday(env)
   });
-  const clave = tipo === "pedido" ? datos.ref : null;
+  const clave = tipo === "pedido" ? `pedido-${datos.ref}` : deps.clave || null;
   const salida = {};
   if (esDryRun(env)) {
     for (const c of correos) salida[c.rol] = { ok: true, dryRun: true, correo: cuerpoResend(c, { from, emailFelipe }) };
@@ -792,7 +893,7 @@ export async function enviarCorreos(tipo, datos, deps = {}) {
         await enviarResend(c, {
           fetchFn: deps.fetchFn || fetch,
           apiKey, from, emailFelipe,
-          idempotencyKey: clave ? `pedido-${clave}-${c.rol}` : undefined
+          idempotencyKey: clave ? `${clave}-${c.rol}` : undefined
         });
         salida[c.rol] = { ok: true };
       } catch (e) {
@@ -838,7 +939,12 @@ export const LIMITES = {
   vip: { ip: 8, destinatario: 3, global: 200, ventanaMs: 60 * 60 * 1000 },
   vipVerificar: { ip: 40, destinatario: 40, global: 2000, ventanaMs: 60 * 60 * 1000 },
   // ventas-registrar (pedidos por WhatsApp a Supabase)
-  venta: { ip: 12, destinatario: 6, global: 150, ventanaMs: 60 * 60 * 1000 }
+  venta: { ip: 12, destinatario: 6, global: 150, ventanaMs: 60 * 60 * 1000 },
+  // transferencia.js (comprobantes de pago por llave)
+  transferencia: { ip: 8, destinatario: 5, global: 60, ventanaMs: 60 * 60 * 1000 },
+  // app-ventas: pedir código y escribirlo. El tope por código (5 intentos) lo cuida la base.
+  appEntrar: { ip: 10, destinatario: 8, global: 200, ventanaMs: 60 * 60 * 1000 },
+  appVerificar: { ip: 30, destinatario: 30, global: 2000, ventanaMs: 60 * 60 * 1000 }
 };
 
 /** true = permitido. */

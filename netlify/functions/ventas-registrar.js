@@ -27,6 +27,7 @@ import { registrarEnSupabase } from "./lib/supabase-pedidos.js";
 import { estadoCodigo, RE_FV20, RE_FV10 } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
+import { avisarPush } from "./lib/app/push.js";
 
 // Hoja "Ventas" (Apps Script "PAGINA WEB"): SOLO respaldo.
 const VENTAS_API = "https://script.google.com/macros/s/AKfycbz9BVbko_lCUMGsSHmSTn8Pu3Kd9L3LFSB6uhaqQZNn6Qi7iK4Hs5bcD3GoR6EBwYc8Jw/exec";
@@ -115,7 +116,10 @@ export async function procesarVenta(req, deps = {}) {
     if (!rc.ok) return resp(400, { ok: false, error: rc.error });
     const pedido = { ...rc.datos, paymentMethod: "whatsapp" };
     const r = await registrarEnSupabase(ref, pedido, null, { db, origen: "whatsapp", estado: "PENDIENTE", fetchFn: deps.fetchFn });
-    if (r.ok) return resp(200, { ok: true, registrado: true });
+    if (r.ok) {
+      if (deps.avisar && r.motivo === "registrado") await deps.avisar("nuevo", { nombre: pedido.fullName, total: pedido.total, ref });
+      return resp(200, { ok: true, registrado: true });
+    }
     // Respaldo: la hoja, con los importes del servidor.
     const hoja = await aLaHoja({
       action: "registrar", ref, nombre: pedido.fullName, email: pedido.email, telefono: pedido.phone,
@@ -154,6 +158,6 @@ export default async (req) => {
     origen: req.headers.get("origin") || "",
     ip: req.headers.get("x-nf-client-connection-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "desconocida",
     cuerpo: req.method === "POST" ? await req.text() : ""
-  });
+  }, { avisar: avisarPush });
   return new Response(r.body ? JSON.stringify(r.body) : null, { status: r.status, headers: r.headers });
 };

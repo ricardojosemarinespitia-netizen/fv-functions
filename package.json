@@ -5,10 +5,11 @@
   "private": true,
   "_nota": "SIN \"type\": \"module\" a proposito: es la misma configuracion con la que av-functions se despliega bien. Netlify (zip-it-and-ship-it + esbuild) transpila el ESM de netlify/functions/*.js a CJS igual que antes.",
   "dependencies": {
-    "@netlify/blobs": "^8.1.0"
+    "@netlify/blobs": "^8.1.0",
+    "web-push": "^3.6.7"
   },
   "scripts": {
-    "catalogo": "node generar-catalogo.mjs",
-    "test": "node test/correos.test.mjs && node test/adaptador.test.mjs && node test/vip.test.mjs && node test/supabase.test.mjs && node test/meta-capi.test.mjs && node pruebas/e2e-handlers.mjs"
+    "catalogo": "node generar-catalogo.mjs && node generar-catalogo-app.mjs",
+    "test": "node test/correr.mjs"
   }
 }

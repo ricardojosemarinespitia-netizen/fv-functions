@@ -10,8 +10,9 @@
 //  Qué escribe, en este orden:
 //    1. clientes        upsert por email (datos de contacto al día)
 //    2. pedidos         insert por referencia (UNIQUE): si ya existía, no se
-//                       toca (el service_role NO tiene UPDATE en pedidos, a
-//                       propósito: los pedidos son de solo agregar)
+//                       toca. estado, canal y medio_pago los llena la base
+//                       (disparador de 06_app_ventas.sql); los cambios de
+//                       estado los hacen la app y aprobarPago()
 //    3. pedidos_items   una fila por pieza, solo si el pedido es nuevo
 //    4. suscriptores    el correo del comprador con origen "compra" si no
 //                       estaba (no pisa a quien ya está en el Círculo)
@@ -23,8 +24,9 @@
 //    - Timeout de 4 s y un reintento corto por llamada (lib/supabase-rest.js).
 //    - Nunca lanza: devuelve {ok, motivo}.
 // ============================================================
-import { sbFetch, configSupabase } from "./supabase-rest.js";
+import { sbFetch, configSupabase, filtro } from "./supabase-rest.js";
 import { guardarSuscriptor } from "./vip.js";
+import { limpiarPedido } from "./correos.js";
 
 /**
  * @param {string} ref   referencia FV-<epoch>-<sufijo>
@@ -139,4 +141,36 @@ export async function registrarEnSupabase(ref, pedido, tx, opts = {}) {
     console.error("supabase-pedidos: excepción no bloqueante:", e && e.message ? e.message : e);
     return { ok: false, motivo: "excepcion", error: e && e.message };
   }
+}
+
+/** Piezas vigentes de varios pedidos (las del mismo lote que el pedido). Lanza si la base no responde. */
+export async function leerItems(db, filas, { fetchFn } = {}) {
+  const lotes = new Map(filas.map((f) => [f.id, f.items_lote || null]));
+  const ids = [...lotes.keys()].filter(Boolean);
+  const trozos = [];
+  for (let i = 0; i < ids.length; i += 80) trozos.push(ids.slice(i, i + 80));
+  const partes = await Promise.all(trozos.map(async (t) => {
+    const todo = [];
+    for (let desde = 0; ; desde += 1000) {
+      const r = await sbFetch(db, `/rest/v1/pedidos_items?pedido_id=in.(${t.map(filtro).join(",")})&select=id,pedido_id,producto_id,sku,nombre,categoria,color,cantidad,precio_unitario,precio_linea,lote&order=id&limit=1000&offset=${desde}`, { fetchFn });
+      if (!r.ok || !Array.isArray(r.datos)) throw new Error("leer-items " + r.status);
+      todo.push(...r.datos);
+      if (r.datos.length < 1000) return todo;
+    }
+  }));
+  return partes.flat().filter((i) => (i.lote || null) === lotes.get(i.pedido_id));
+}
+
+/** De la fila de la base al objeto que usan las plantillas de correo. */
+export function pedidoParaCorreo(fila, items) {
+  const web = fila.payload_raw && Array.isArray(fila.payload_raw.cart) ? fila.payload_raw : null;
+  return limpiarPedido({
+    ...(web || {}),
+    ref: fila.referencia, fullName: fila.cliente_nombre, email: fila.cliente_email, phone: fila.cliente_telefono,
+    address: fila.direccion, city: fila.ciudad, department: fila.departamento, zipCode: fila.codigo_postal,
+    // Las notas de la app son de Felipe: al cliente solo le vuelve lo que él mismo escribió en la web.
+    notes: web ? web.notes : "",
+    discountCode: fila.codigo_descuento, discountAmount: fila.descuento, subtotal: fila.subtotal, shipping: fila.envio, total: fila.total,
+    cart: items.map((i) => ({ id: i.producto_id, sku: i.sku, name: i.nombre, color: i.color, qty: i.cantidad, price: i.precio_unitario }))
+  });
 }

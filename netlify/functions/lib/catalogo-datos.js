@@ -3,8 +3,8 @@
 // ------------------------------------------------------------
 //  GENERADO AUTOMATICAMENTE desde sitio-felipe-vergel/products.js
 //  con: node generar-catalogo.mjs      NO EDITAR A MANO.
-//  Fecha de generacion: 2026-12-14
-//  Piezas: 54
+//  Fecha de generacion: 2026-12-24
+//  Piezas: 55
 //
 //  Solo datos. La logica (Black Friday, envio, codigo del Club) vive en
 //  lib/catalogo-precios.js, que NO se regenera: asi regenerar el catalogo
@@ -67,7 +67,8 @@ export const CATALOGO = {
   "candelabro-arco": { precio: 118000, sku: "CAN-001", nombre: "Candelabro Arco" },
   "candelabro-manta": { precio: 98000, sku: "CAN-002", nombre: "Candelabro Manta" },
   "bandeja-folia-hoja-xl": { precio: 480000, sku: "CEN-021", nombre: "Folia XL" },
-  "centro-mesa-esfera": { precio: 350000, sku: "CEN-022", nombre: "Centro de Mesa Esfera" }
+  "centro-mesa-esfera": { precio: 350000, sku: "CEN-022", nombre: "Centro de Mesa Esfera" },
+  "portavasos-prueba": { precio: 2000, sku: "PRUEBA-01", nombre: "Portavasos de prueba" }
 };
 
 // Interruptor del sitio (window.FV_BF de products.js) en el momento de

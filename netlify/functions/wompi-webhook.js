@@ -31,6 +31,7 @@ import { RE_FV20, RE_FV15, RE_FV10, marcarCodigoUsado } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
 import { enviarCompraMeta } from "./lib/meta-capi.js";
+import { avisarPush } from "./lib/app/push.js";
 
 // --- Configuración pública ---
 // Google Forms queda SOLO como respaldo: se usa si Supabase no registró el pedido.
@@ -196,6 +197,7 @@ export default async (req) => {
       try {
         const r = await registrarEnSupabase(ref, pedido, tx);
         if (!r.ok) console.error("wompi-webhook: pedido 'done' sin registrar en Supabase (revisar a mano):", ref, r.motivo);
+        if (r.motivo === "registrado") await avisarPush("nuevo", { nombre: pedido.fullName, total: pedido.total, ref });
       } catch (e) {
         console.error("wompi-webhook: Supabase (pedido done):", ref, e && e.message);
       }
@@ -307,6 +309,9 @@ export default async (req) => {
 
   // 9) Marcar como procesado (idempotencia)
   await store.setJSON(ref, { ...pedido, _status: "done", _processedAt: Date.now() });
+
+  // 10) Aviso al celular de Felipe (nunca lanza ni demora más de unos segundos).
+  if (enSupabase.motivo !== "ya-existia") await avisarPush("nuevo", { nombre: pedido.fullName, total: pedido.total, ref });
 
   return new Response("OK", { status: 200 });
 };

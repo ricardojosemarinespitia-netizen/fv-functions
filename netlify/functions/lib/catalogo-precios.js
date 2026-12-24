@@ -71,6 +71,13 @@ export const PCT_VIP = 0.20;
 export const RE_CODIGO_CIRCULO = /^FV10-[A-Z0-9]{7}$/;
 export const PCT_CIRCULO = 0.10;
 
+// ── TRANSFERENCIA DIRECTA ───────────────────────────────────
+//  4 % sobre las piezas (no sobre el envio) si paga por llave Bre-B. Igual que
+//  FV_TRANSF en products.js. SI se suma al 10 % de primera compra (FV10): el 4 %
+//  va sobre lo que queda (orden de Ricardo, 24-dic-2026). No se suma a FV20,
+//  FV15 ni Black Friday.
+export const PCT_TRANSFERENCIA = 4;
+
 // Precio final de UNA unidad. Misma formula que products.js:
 //   final = Math.round(lista * (100 - pct) / 1000) * 10
 // -> COP entero, multiplo de 10. Con precios multiplos de $1.000 y pct 15
@@ -147,10 +154,13 @@ export function recalcularTotal(items, metodoEntrega, descuentoValido, bf = conf
   // FV10: con Black Friday activo (pct > 0) el 15 % publico ya es mayor: no resta nada.
   const codigoMenorQueBF = circulo && pct > 0;
   const circuloAplica = circulo && !codigoMenorQueBF;
-  const descuento = vip ? Math.round(subtotal * PCT_VIP)
+  const transfAplica = !!(opts && opts.transferencia) && !vip && !codigoAplica && !(pct > 0);
+  const descuentoCodigo = vip ? Math.round(subtotal * PCT_VIP)
     : circuloAplica ? Math.round(subtotal * PCT_CIRCULO)
     : codigoAplica ? Math.round(subtotal * PCT_DESCUENTO) : 0;
-  const tipoDescuento = vip ? "vip" : circuloAplica ? "circulo" : codigoAplica ? "club" : pct > 0 ? "bf" : "ninguno";
+  const descuentoTransf = transfAplica ? Math.round((subtotal - descuentoCodigo) * PCT_TRANSFERENCIA / 100) : 0;
+  const descuento = descuentoCodigo + descuentoTransf;
+  const tipoDescuento = vip ? "vip" : circuloAplica ? "circulo" : codigoAplica ? "club" : pct > 0 ? "bf" : transfAplica ? "transferencia" : "ninguno";
   const subtotalConDescuento = subtotal - descuento;
   const envio = calcularEnvio(subtotalConDescuento, metodoEntrega === "bucaramanga" ? "bucaramanga" : "domicilio");
   const total = subtotalConDescuento + envio;
@@ -160,6 +170,7 @@ export function recalcularTotal(items, metodoEntrega, descuentoValido, bf = conf
     descuentoBF: subtotalLista - subtotal,
     subtotal,
     descuento,
+    descuentoTransf,
     envio,
     total,
     lineas,
