@@ -11,13 +11,8 @@ if (!SITIO) { console.error("Uso: node test/coherencia-sitio.test.mjs <carpeta d
 const leer = (f) => fs.readFileSync(path.join(SITIO, f), "utf8");
 const index = leer("index.html");
 
-// 1) fnv1a7 del sitio = codigoClub del servidor (códigos FV15 ya emitidos)
-const m = index.match(/function fnv1a7\(str\) \{[\s\S]*?\n  \}/);
-assert.ok(m, "no encontré fnv1a7 en index.html");
-const fnv1a7 = new Function(m[0] + "; return fnv1a7;")();
-for (const e of ["ana@example.com", "laura.perez+bf@gmail.com", "x@y.co", "ÑANDÚ@correo.com".toLowerCase(), "a".repeat(64) + "@felipevergel.com"]) {
-  assert.equal("FV15-" + fnv1a7(e), codigoClub(e), "hash distinto para " + e);
-}
+// 1) El sitio no inventa códigos: ni la fórmula vieja ni un FV15 armado en el navegador.
+for (const f of ["index.html", "circulo.js", "perfil.js"]) assert.ok(!/fnv1a7|codigoPara|generarCodigo|"FV15-"\s*\+|oauth2\/v3\/userinfo/.test(leer(f)), f + " todavía inventa códigos o le cree al navegador");
 
 // 2) URL de la función y CSP
 const URL_FN = "https://exquisite-pasca-848b8b.netlify.app/.netlify/functions/enviar-correo";
@@ -37,7 +32,7 @@ for (const f of ["index.html", "checkout.html", "customer-info.html", "product.h
 }
 const ci = leer("customer-info.html");
 assert.ok(!/action=checkCode/.test(ci), "customer-info sigue verificando FV15 en el Apps Script");
-assert.ok(/accion:"registrado"/.test(index), "el Círculo no consulta 'registrado' en vip-codigo");
+assert.ok(/accion:"entrar",token/.test(index) && /accion: 'entrar', token/.test(leer("circulo.js")), "Google no entra por el servidor");
 assert.ok(/pedido:datosPedido\(order\)/.test(leer("checkout.html")), "checkout no manda el pedido de WhatsApp a ventas-registrar");
 assert.deepEqual(ORIGENES_OK, ["https://felipevergel.com", "https://www.felipevergel.com"]);
 // 3) Círculo = FV10 (10 %); el 20 % queda solo para /vip. El sitio y el servidor hablan igual.

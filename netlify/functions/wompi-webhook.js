@@ -147,27 +147,47 @@ export default async (req) => {
     console.warn("wompi-webhook: evento aceptado por confirmación directa con Wompi:", tx.reference);
   }
 
+  const ref = String(tx.reference || "");
+  const store = getStore("pedidos");
+  // Correo a Felipe cuando un pago necesita que él lo mire. La clave evita repetirlo.
+  const alertar = async (caso, pedido) => {
+    const r = await enviarCorreos("alerta-pago", {
+      caso, ref, tx: tx.id, pagado: (Number(tx.amount_in_cents) || 0) / 100,
+      esperado: pedido && pedido.total, nombre: pedido && pedido.fullName, celular: pedido && pedido.phone, codigo: pedido && pedido.discountCode
+    }, { clave: `alerta-${caso}-${tx.id}` });
+    return !!(r.felipe && r.felipe.ok);
+  };
+  const reintentar = (texto) => new Response(texto, { status: 500 }); // con 500 Wompi vuelve a mandar el evento
+
   // 3) Solo actuamos cuando el pago está APROBADO
   if (tx.status !== "APPROVED") {
+    if (tx.status === "VOIDED") {
+      const p = await store.get(ref, { type: "json", consistency: "strong" }).catch(() => null);
+      if (p && (p._processedAt || p._registrado) && !(await alertar("anulado", p))) return reintentar("Falta avisar");
+    }
     return new Response(`Ignorado (estado ${tx.status})`, { status: 200 });
   }
 
-  const ref = tx.reference;
-  const store = getStore("pedidos");
-  // Lectura con consistencia FUERTE: el webhook puede dispararse pocos segundos
-  // después de save-pending; con la consistencia eventual por defecto el pedido
-  // recién guardado a veces todavía no se ve y la venta se perdía sin más.
-  // (Misma corrección que ya tenía el webhook de Alejandra.)
-  let pedido = await store.get(ref, { type: "json", consistency: "strong" }).catch(() => null);
-
-  // Reintento defensivo por si aún no propagó (hasta 3 intentos, 1,5 s c/u).
-  for (let i = 0; !pedido && i < 3; i++) {
-    await new Promise((r) => setTimeout(r, 1500));
-    pedido = await store.get(ref, { type: "json", consistency: "strong" }).catch(() => null);
+  // Consistencia FUERTE: el evento puede llegar segundos después de guardar el pedido.
+  let pedido = null, almacen = false;
+  for (let i = 0; !pedido && i < 4; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1500));
+    try { pedido = await store.get(ref, { type: "json", consistency: "strong" }); almacen = true; } catch { almacen = false; }
   }
-
   if (!pedido) {
+    if (!almacen) return reintentar("Almacén no disponible");
+    // Una referencia que no es nuestra (p. ej. un link de pago de Wompi) no es un pedido de la web.
+    if (/^FV-/.test(ref) && !(await alertar("sin-datos", null))) return reintentar("Falta avisar");
     return new Response(`Sin pedido pendiente para ${ref}`, { status: 200 });
+  }
+  if (pedido._processedAt || pedido._revisar) return new Response("Ya estaba procesado", { status: 200 });
+
+  // 3.2) Lo pagado tiene que ser EXACTAMENTE lo que firmó el servidor para este pedido.
+  if (!pedido._serverPriced || Number(tx.amount_in_cents) !== Math.round(Number(pedido.total) * 100) || (tx.currency && tx.currency !== "COP")) {
+    console.error("wompi-webhook: el pago no cuadra con el pedido", ref, tx.amount_in_cents, pedido.total);
+    if (!(await alertar("no-cuadra", pedido))) return reintentar("Falta avisar");
+    await store.setJSON(ref, { ...pedido, _revisar: "monto", _txPagada: tx.id });
+    return new Response("El monto no coincide: queda para revisar", { status: 200 });
   }
 
   // 3.5) Código de descuento (FV20, FV15 o FV10): se gasta SOLO aquí, con el pago
@@ -180,29 +200,11 @@ export default async (req) => {
   if (pedido._serverPriced && (RE_FV20.test(cod) || RE_FV15.test(cod) || RE_FV10.test(cod)) && Number(pedido.discountAmount) > 0) {
     try {
       const rv = await marcarCodigoUsado(configSupabase(), cod, ref, { legado: await abrirLegado() });
+      if (rv.ok && rv.usadoRef && rv.usadoRef !== ref) await alertar("codigo-repetido", pedido);
       if (!rv.ok) console.error("wompi-webhook: no se pudo marcar el código (revisar a mano en codigos_descuento):", cod, ref, rv.motivo, rv.error || "");
     } catch (e) {
       console.error("wompi-webhook: error marcando el código (revisar a mano):", cod, ref, e && e.message);
     }
-  }
-
-  // 4) Idempotencia: si ya se procesó (aquí o en el navegador), no repetir
-  //    correos ni respaldo. PERO el pedido igual tiene que quedar en Supabase:
-  //    cuando el cliente vuelve de Wompi, el navegador lo marca "done" y ya
-  //    no escribe en ninguna base (antes iba a la hoja); el único que lo
-  //    registra es este webhook. registrarEnSupabase es idempotente.
-  if (pedido._status === "done") {
-    await enviarCompraMeta(ref, pedido, tx);
-    if (pedido._serverPriced && pedido.email && Array.isArray(pedido.cart) && pedido.cart.length) {
-      try {
-        const r = await registrarEnSupabase(ref, pedido, tx);
-        if (!r.ok) console.error("wompi-webhook: pedido 'done' sin registrar en Supabase (revisar a mano):", ref, r.motivo);
-        if (r.motivo === "registrado") await avisarPush("nuevo", { nombre: pedido.fullName, total: pedido.total, ref });
-      } catch (e) {
-        console.error("wompi-webhook: Supabase (pedido done):", ref, e && e.message);
-      }
-    }
-    return new Response("Ya estaba procesado", { status: 200 });
   }
 
   // El registro llega en DOS escrituras separadas: wompi-sign pone el precio
@@ -227,24 +229,8 @@ export default async (req) => {
       "cart:", Array.isArray(pedido.cart) ? pedido.cart.length : pedido.cart, ")",
       "No se registra ni se envian correos con datos en blanco."
     );
+    await alertar("sin-datos", pedido);
     return new Response("Pedido incompleto: falta identidad del cliente", { status: 409 });
-  }
-
-  // 4.5) El pedido tiene que haber pasado por wompi-sign (recalculo del monto
-  //      contra el catalogo del servidor). Sin esto, alguien con el secreto de
-  //      integridad de Wompi (aunque ya no viaje en el cliente, pudo copiarse
-  //      mientras estuvo expuesto) podia llamar a save-pending con un total
-  //      inventado, firmar ese mismo monto por su cuenta y pagarlo directo en
-  //      Wompi sin pasar nunca por wompi-sign: el webhook igual registraba la
-  //      venta y mandaba los correos con el precio falso.
-  //      _serverPriced solo lo pone wompi-sign (ver save-pending.js), asi que
-  //      exigirlo aqui cierra ese camino aunque la clave vieja siga circulando.
-  if (!pedido._serverPriced) {
-    console.error(
-      "wompi-webhook: RECHAZADO, el pedido", ref, "nunca paso por wompi-sign",
-      "(_serverPriced ausente). No se registra ni se envian correos."
-    );
-    return new Response("Pedido no verificado por el servidor", { status: 409 });
   }
 
   // Compra hacia Meta (aunque el cliente no vuelva a la página).
@@ -269,7 +255,7 @@ export default async (req) => {
   // 6.5) RESPALDO: solo si Supabase NO registró el pedido (caído, pausado o sin
   //      variables), se manda a Google Forms como antes para no perder la venta.
   //      Con Supabase funcionando esta escritura era redundante y se quitó.
-  if (!enSupabase.ok) {
+  if (!enSupabase.ok && !pedido._respaldo) {
     console.error("wompi-webhook: Supabase no registró", ref, "(", enSupabase.motivo, ") -> respaldo en Google Forms");
     try {
       const productos = cart
@@ -283,7 +269,8 @@ export default async (req) => {
       fd.append("entry.1732518498", pedido.phone || "");
       fd.append("entry.1495498498", desc);
       fd.append("entry.932926498", String(qty));
-      await fetch(`https://docs.google.com/forms/d/e/${FORM_ID}/formResponse`, { method: "POST", body: fd });
+      const rf = await fetch(`https://docs.google.com/forms/d/e/${FORM_ID}/formResponse`, { method: "POST", body: fd });
+      if (rf.ok) pedido._respaldo = true;
     } catch (e) {
       console.error("Google Forms (respaldo):", e);
     }
@@ -295,23 +282,24 @@ export default async (req) => {
   //    fallo NO rompe el flujo: el pedido ya quedó registrado arriba.
   //    El Idempotency-Key "pedido-<ref>-<rol>" evita que el correo salga
   //    dos veces si el navegador ya lo envió con enviar-correo.
+  let correosOk = false;
   try {
     const datosCorreo = limpiarPedido({ ...pedido, ref });
     const r = await enviarCorreos("pedido", datosCorreo, { pagoConfirmado: true });
-    if (!r.felipe.ok) console.error("Correo Felipe:", r.felipe.error);
-    if (!r.cliente.ok) console.error("Correo cliente:", r.cliente.error);
+    correosOk = r.felipe.ok && r.cliente.ok;
   } catch (e) {
-    console.error("Correos (no bloqueante):", e);
+    console.error("Correos:", e);
   }
 
-  // 8) (El código de descuento ya se marcó usado en el paso 3.5, en Supabase.
-  //    Antes los FV15 se marcaban aquí en la hoja vía Apps Script "markUsed".)
+  // 8) Aviso al celular de Felipe, una sola vez.
+  if (enSupabase.motivo === "registrado") await avisarPush("nuevo", { nombre: pedido.fullName, total: pedido.total, ref });
 
-  // 9) Marcar como procesado (idempotencia)
-  await store.setJSON(ref, { ...pedido, _status: "done", _processedAt: Date.now() });
-
-  // 10) Aviso al celular de Felipe (nunca lanza ni demora más de unos segundos).
-  if (enSupabase.motivo !== "ya-existia") await avisarPush("nuevo", { nombre: pedido.fullName, total: pedido.total, ref });
+  // 9) Solo queda "done" cuando la base y los dos correos salieron bien. Si algo
+  //    falló se responde 500 y Wompi reintenta; nada se duplica (referencia única
+  //    en la base e Idempotency-Key en los correos).
+  const listo = enSupabase.ok && correosOk;
+  await store.setJSON(ref, { ...pedido, _status: listo ? "done" : pedido._status, _registrado: enSupabase.ok || undefined, ...(listo ? { _processedAt: Date.now() } : {}) });
+  if (!listo) return reintentar(enSupabase.ok ? "Faltan correos" : "Falta registrar en la base");
 
   return new Response("OK", { status: 200 });
 };

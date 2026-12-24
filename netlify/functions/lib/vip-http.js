@@ -11,6 +11,11 @@
 //       Opcional "metodo":"email"|"google" (cómo dejó el correo).
 //       El correo queda en Supabase `suscriptores` y el código en
 //       `codigos_descuento`.
+//       Círculo: si el correo YA tenía código no se devuelve (cualquiera puede escribir
+//       el correo de otro): se reenvía a esa bandeja -> {ok, ya:true, correo, usado}
+//  POST {"accion":"entrar","token"}   (credencial temporal de Google)
+//    -> 200 {ok, email, nombre, desde, nuevo, codigo?, tipo, pct, usado, correo, pedidos}
+//       401 credencial inválida · 503 Google o la base no responden
 //  POST {"accion":"verificar","codigo"}   (FV20, FV15 o FV10)
 //    -> 200 {ok:true, estado:"valido"|"usado"|"vencido"|"invalido"|"sin-verificar"}
 //  POST {"accion":"registrado","email"}   (reemplaza "check" del Apps Script)
@@ -23,6 +28,7 @@
 //               guardado=true el correo quedó en la cola de respaldo.
 // ============================================================
 import { cabeceras, ORIGENES_OK, dentroDelLimite, enviarCorreos, esDryRun, MAX_BODY } from "./correos.js";
+import { verificarGoogle, miembroDesde, pedidosDe } from "./cuenta.js";
 import { obtenerOCrearCodigo, estadoCodigo, configVip, guardarSuscriptor, estaRegistrado } from "./vip.js";
 
 const RE_EMAIL = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
@@ -59,7 +65,7 @@ export async function procesarVip(req, deps = {}) {
 
   if (j.accion === "verificar") {
     if (Object.keys(j).some((k) => !["accion", "codigo"].includes(k))) return resp(400, { ok: false, error: "campos-no-permitidos" });
-    if (!(await dentroDelLimite("vipVerificar", req.ip, "-", { store: deps.rlStore, ahora }))) return resp(429, { ok: false, error: "demasiadas-solicitudes" });
+    if (!(await dentroDelLimite("vipVerificar", req.ip, "codigo:" + String(j.codigo).slice(0, 20), { store: deps.rlStore, ahora }))) return resp(429, { ok: false, error: "demasiadas-solicitudes" });
     const r = await estadoCodigo(deps.db, j.codigo, { env, ahora, timeoutMs: 3000, reintentos: 1, legado: deps.legado });
     return resp(200, { ok: true, estado: r.estado });
   }
@@ -72,6 +78,17 @@ export async function procesarVip(req, deps = {}) {
     const reg = await estaRegistrado(deps.db, em, { legado: deps.legado });
     if (reg == null) return resp(503, { ok: false, error: "no-disponible" });
     return resp(200, { ok: true, registrado: reg });
+  }
+
+  const entra = j.accion === "entrar";
+  let google = null;
+  if (entra) {
+    if (Object.keys(j).some((k) => !["accion", "token"].includes(k))) return resp(400, { ok: false, error: "campos-no-permitidos" });
+    if (!(await dentroDelLimite("vipVerificar", req.ip, "google:" + req.ip, { store: deps.rlStore, ahora }))) return resp(429, { ok: false, error: "demasiadas-solicitudes" });
+    google = await verificarGoogle(j.token, { fetchFn: deps.fetchFn });
+    if (!google.ok) return resp(google.motivo === "sin-google" ? 503 : 401, { ok: false, error: google.motivo });
+    // De aquí en adelante es el mismo registro, con el correo que confirmó Google.
+    j = { accion: "solicitar", origen: "circulo", nombre: RE_ENLACE.test(google.nombre) ? "" : google.nombre.slice(0, 80), email: google.email, metodo: "google", web: "" };
   }
 
   if (j.accion !== "solicitar") return resp(400, { ok: false, error: "accion-no-permitida" });
@@ -99,7 +116,7 @@ export async function procesarVip(req, deps = {}) {
   // VIP_HASTA cierra solo /vip: el FV10 del Círculo no vence con él.
   if (origenCodigo === "vip" && vipCfg.hastaMs != null && ahora >= vipCfg.hastaMs) return resp(410, { ok: false, error: "vip-cerrado" });
 
-  if (!(await dentroDelLimite("vip", req.ip, email, { store: deps.rlStore, ahora }))) return resp(429, { ok: false, error: "demasiadas-solicitudes" });
+  if (!entra && !(await dentroDelLimite("vip", req.ip, email, { store: deps.rlStore, ahora }))) return resp(429, { ok: false, error: "demasiadas-solicitudes" });
 
   // 1) El correo primero: aunque el código falle, la persona queda registrada.
   // 2) Luego el código (FV10 del Círculo / FV20 de /vip). Si Supabase no responde en cualquiera de los dos, NO se
@@ -116,6 +133,8 @@ export async function procesarVip(req, deps = {}) {
     }
     return resp(503, { ok: false, error: "no-disponible", guardado });
   };
+  const desde = entra ? await miembroDesde(deps.db, email) : null;
+  if (desde === undefined) return noDisponible("cuenta", "no se pudo leer");
   const gs = await guardarSuscriptor(deps.db, suscriptor, { ahora });
   if (!gs.ok) return noDisponible("suscriptor", gs.error);
 
@@ -129,15 +148,21 @@ export async function procesarVip(req, deps = {}) {
   // Correo: si falla, el código igual se muestra en pantalla (correo:false).
   let correo = false;
   let correos;
-  if (env.RESEND_API_KEY || esDryRun(env)) {
-    const datos = { nombre, email, codigo: r.codigo, tipo: r.tipo, origen: origenCodigo, soloBF: r.soloBF, hasta: r.tipo === "FV20" && !r.soloBF ? vipCfg.hasta : null, hastaTexto: r.tipo === "FV20" && !r.soloBF && vipCfg.hasta ? fechaLegible(vipCfg.hasta) : "" };
+  const reenvio = origenCodigo === "circulo" && !r.nuevo;
+  if (r.usado || (entra && reenvio)) {
+    // Ya gastó su código, o lo ve en pantalla porque Google confirmó quién es: no hace falta correo.
+  } else if (env.RESEND_API_KEY || esDryRun(env)) {
+    const datos = { reenvio, nombre, email, codigo: r.codigo, tipo: r.tipo, origen: origenCodigo, soloBF: r.soloBF, hasta: r.tipo === "FV20" && !r.soloBF ? vipCfg.hasta : null, hastaTexto: r.tipo === "FV20" && !r.soloBF && vipCfg.hasta ? fechaLegible(vipCfg.hasta) : "" };
     const s = await enviarCorreos("vip", datos, { env, fetchFn: deps.fetchFn });
     correo = !!(s.cliente && s.cliente.ok);
     if (esDryRun(env)) correos = [s.felipe, s.cliente].filter(Boolean).map((x) => x.correo);
   } else {
     console.error("vip-codigo: falta RESEND_API_KEY; el código se muestra pero no se envía por correo.");
   }
-  const body = { ok: true, codigo: r.codigo, tipo: r.tipo, pct: r.pct, nuevo: r.nuevo, soloBF: r.soloBF, correo };
+  let body = { ok: true, codigo: r.codigo, tipo: r.tipo, pct: r.pct, nuevo: r.nuevo, soloBF: r.soloBF, correo };
+  if (entra) body = { ...body, email, nombre: nombreReal, desde: desde || new Date(ahora).toISOString(), usado: r.usado, pedidos: await pedidosDe(deps.db, email) };
+  else if (reenvio) body = { ok: true, ya: true, nuevo: false, correo, usado: r.usado };
+  if (r.usado && origenCodigo === "circulo") delete body.codigo;
   if (correos) { body.dryRun = true; body.correos = correos; }
   return resp(200, body);
 }

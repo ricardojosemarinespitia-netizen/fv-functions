@@ -25,7 +25,7 @@
 //  La lógica vive en lib/correos.js (procesarSolicitud) para poder probarla
 //  sin red; esto es solo el adaptador a Netlify.
 // ============================================================
-import { procesarSolicitud } from "./lib/correos.js";
+import { procesarSolicitud, cabeceras, ORIGENES_OK } from "./lib/correos.js";
 import { estadoCodigo } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
@@ -50,6 +50,16 @@ export default async (req) => {
     "desconocida";
 
   const cuerpo = metodo === "POST" ? await req.text() : "";
+
+  // Los pagos por Wompi los confirma SOLO wompi-webhook, con el pago aprobado; el correo
+  // viejo del Círculo ya no existe (lo manda vip-codigo). Aquí queda el pedido por WhatsApp o llave.
+  if (metodo === "POST" && ORIGENES_OK.includes(origen)) {
+    let j = null;
+    try { j = JSON.parse(cuerpo); } catch { /* lo rechaza procesarSolicitud */ }
+    const no = (status, b) => new Response(JSON.stringify(b), { status, headers: cabeceras(origen) });
+    if (j && j.tipo === "club") return no(410, { ok: false, error: "tipo-retirado" });
+    if (j && j.tipo === "pedido" && !(j.datos && j.datos.paymentMethod === "whatsapp")) return no(200, { ok: true, enviado: false, nota: "lo envía wompi-webhook" });
+  }
 
   let storeRl = null;
   let storePedidos = null;

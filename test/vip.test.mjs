@@ -2,11 +2,23 @@
 // La base es un Supabase FALSO local (test/supabase-falso.mjs); todo lo demás
 // que intente salir a la red se bloquea.
 import assert from "node:assert/strict";
-import { procesarVip } from "../netlify/functions/lib/vip-http.js";
+import { procesarVip as procesarVipReal } from "../netlify/functions/lib/vip-http.js";
+import { CLIENTE_GOOGLE } from "../netlify/functions/lib/cuenta.js";
 import { estadoCodigo, marcarCodigoUsado, generarCodigoVip, generarCodigoCirculo, RE_FV20, RE_FV10 } from "../netlify/functions/lib/vip.js";
 import { _reiniciarLimites } from "../netlify/functions/lib/correos.js";
 import { iniciarSupabaseFalso } from "./supabase-falso.mjs";
 
+// A quien ya estaba en el Círculo el código NO le llega en la respuesta, solo a su correo:
+// aquí se lee de ese correo para comprobar cuál fue.
+async function procesarVip(...a) {
+  const r = await procesarVipReal(...a);
+  if (r.body && r.body.ya) {
+    assert.ok(!("codigo" in r.body), "la respuesta no puede traer el código de alguien ya registrado");
+    const c = (r.body.correos || []).map((x) => /FV\d\d-[A-Z0-9]{7}/.exec(x.text)).find(Boolean);
+    if (c) { r.body.codigo = c[0]; r.body.tipo = c[0].slice(0, 4); r.body.pct = Number(c[0].slice(2, 4)); r.body.soloBF = /mientras dure Black Friday/.test(r.body.correos[0].text); }
+  }
+  return r;
+}
 const fetchReal = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (String(url).startsWith("http://127.0.0.1:")) return fetchReal(url, init);
@@ -76,7 +88,7 @@ await prueba("regla 1: quien ya tiene FV20 y se une al Círculo recibe SU FV20 (
   const a = await procesarVip(req(pedir("vip1@example.com")), { db, env: ENV });
   const b = await procesarVip(req({ accion: "solicitar", origen: "circulo", email: "vip1@example.com", web: "" }), { db, env: ENV, ahora: Date.now() + 1 });
   assert.equal(b.body.codigo, a.body.codigo); assert.equal(b.body.tipo, "FV20"); assert.equal(b.body.pct, 20); assert.equal(b.body.nuevo, false);
-  assert.equal(b.body.correos[1].subject, "Tu código personal del 20 %");
+  assert.deepEqual(b.body.correos.map((x) => x.subject), ["Tu código personal del 20 %"]);
   assert.equal(SB.db.codigos_descuento.length, 1);
 });
 
@@ -232,6 +244,51 @@ await prueba("BF: un FV20 de Círculo anterior a la campaña no se toca (vale an
     assert.equal((await estadoCodigo(db, "FV20-ABCDEFG", { env, ahora })).estado, "valido");
     assert.equal((await procesarVip(circ("h@example.com"), { db, env, ahora })).body.codigo, "FV20-ABCDEFG");
   }
+});
+
+// ── Entrar con Google ──
+const google = (email, extra = {}) => { const f = async (url, init) => {
+  f.llamadas.push([String(url), init]);
+  const j = String(url).includes("tokeninfo") ? { aud: CLIENTE_GOOGLE, email, email_verified: "true", ...extra } : { given_name: "Ana" };
+  return new Response(JSON.stringify(j), { status: extra.st || 200 });
+}; f.llamadas = []; return f; };
+const TOKEN = "ya29.credencial-de-prueba-0123456789", entrar = (token = TOKEN) => req({ accion: "entrar", token });
+
+await prueba("entrar con Google: quien se unió hace meses ve SU código, su fecha y sus pedidos; no se crea ni se envía nada", async () => {
+  const db = nuevaBase();
+  SB.db.suscriptores.push({ id: "s", email: "ana@example.com", nombre: "Ana", origen: "circulo", baja: false, creado_en: "2026-06-10T18:26:00Z" });
+  SB.db.codigos_descuento.push({ codigo: "FV15-XYZ2345", tipo: "FV15", email: "ana@example.com", origen: null, usado: false, creado_en: "2026-06-10T18:26:00Z" });
+  const fila = (id, email, estado) => ({ id, referencia: "FV-1-" + id, cliente_email: email, estado, total: 5000, fecha_pedido: "2026-07-01T00:00:00Z", quitado_en: null, items_lote: null, direccion: "Calle secreta" });
+  SB.db.pedidos.push(fila("A", "ana@example.com", "entregado"), fila("B", "otra@example.com", "pagado"), fila("C", "ana@example.com", "cancelado"));
+  SB.db.pedidos_items.push({ id: "i", pedido_id: "A", nombre: "Micro Vaso", cantidad: 2, lote: null });
+  const r = await procesarVip(entrar(), { db, env: ENV, fetchFn: google("Ana@Example.com") });
+  assert.equal(r.status, 200); assert.equal(r.body.codigo, "FV15-XYZ2345"); assert.equal(r.body.pct, 15); assert.equal(r.body.nuevo, false);
+  assert.equal(r.body.desde, "2026-06-10T18:26:00Z"); assert.ok(!r.body.correos);
+  assert.deepEqual(r.body.pedidos, [{ ref: "FV-1-A", fecha: "2026-07-01T00:00:00Z", total: 5000, estado: "Entregado", items: [{ name: "Micro Vaso", qty: 2 }] }]);
+  assert.ok(!JSON.stringify(r.body).includes("Calle")); assert.equal(SB.db.codigos_descuento.length, 1); assert.equal(SB.db.suscriptores.length, 1);
+});
+await prueba("entrar con Google: persona nueva recibe FV10 y correo; al volver ve el mismo", async () => {
+  const db = nuevaBase();
+  const a = await procesarVip(entrar(), { db, env: ENV, fetchFn: google("n@example.com") });
+  assert.match(a.body.codigo, RE_FV10); assert.equal(a.body.nuevo, true); assert.equal(a.body.correos.length, 2); assert.equal(SB.db.suscriptores[0].metodo, "google");
+  const b = await procesarVip(entrar(), { db, env: ENV, fetchFn: google("n@example.com") });
+  assert.equal(b.body.codigo, a.body.codigo); assert.ok(!b.body.correos); assert.equal(SB.db.codigos_descuento.length, 1);
+});
+await prueba("entrar con Google: credencial de otra página, sin verificar, vencida o inventada no entra", async () => {
+  const db = nuevaBase();
+  for (const x of [{ aud: "otra-pagina" }, { email_verified: "false" }, { st: 400 }]) assert.equal((await procesarVip(entrar(), { db, env: ENV, fetchFn: google("ana@example.com", x) })).status, 401);
+  const f = google("ana@example.com"); assert.equal((await procesarVip(entrar("corto"), { db, env: ENV, fetchFn: f })).status, 401); assert.equal(f.llamadas.length, 0);
+  assert.equal((await procesarVip(entrar(), { db, env: ENV, fetchFn: google("ana@example.com", { st: 503 }) })).status, 503);
+  assert.equal((await procesarVip(req({ accion: "entrar", token: TOKEN, email: "victima@example.com" }), { db, env: ENV, fetchFn: f })).status, 400);
+  assert.equal(codigosEnBase(), 0);
+});
+await prueba("código de primera compra ya gastado: no se entrega otro ni se muestra el viejo", async () => {
+  const db = nuevaBase();
+  SB.db.codigos_descuento.push({ codigo: "FV15-GASTADO", tipo: "FV15", email: "g@example.com", usado: true, creado_en: "2026-06-10T18:26:00Z" });
+  const g = await procesarVip(entrar(), { db, env: ENV, fetchFn: google("g@example.com") });
+  assert.equal(g.body.usado, true); assert.ok(!("codigo" in g.body)); assert.equal(SB.db.codigos_descuento.length, 1);
+  const t = await procesarVipReal(circ("g@example.com"), { db, env: ENV });
+  assert.deepEqual([t.body.ya, t.body.usado, t.body.correo], [true, true, false]); assert.ok(!t.body.correos);
 });
 
 await SB.cerrar();

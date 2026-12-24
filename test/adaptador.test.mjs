@@ -24,13 +24,16 @@ process.env.RESEND_DRY_RUN = "1";
 process.env.EMAIL_FELIPE = "avisos@felipevergel.com";
 process.env.RESEND_FROM = "Felipe Vergel <pedidos@felipevergel.com>";
 const email = "prueba@example.com";
-const dry = await h(new Request(URL_FN, {
-  method: "POST", headers: { origin: O, "content-type": "application/json", "x-nf-client-connection-ip": "9.9.9.9" },
-  body: JSON.stringify({ tipo: "club", datos: { nombre: "Prueba", email, codigo: codigoClub(email) } })
-}));
+const mandar = (tipo, datos) => h(new Request(URL_FN, { method: "POST", headers: { origin: O, "content-type": "application/json", "x-nf-client-connection-ip": "9.9.9.9" }, body: JSON.stringify({ tipo, datos }) }));
+const ped = { ref: "FV-1795000000000-ABCDE", fullName: "Prueba", email, paymentMethod: "whatsapp", deliveryMethod: "bucaramanga", cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "x" }] };
+const dry = await mandar("pedido", ped);
 assert.equal(dry.status, 200);
 const j = await dry.json();
 assert.equal(j.dryRun, true);
 assert.deepEqual(j.correos.map((c) => c.to[0]), ["avisos@felipevergel.com", email]);
+// Un pago por Wompi no se confirma desde el navegador, y el correo viejo del Club ya no sale.
+const w = await (await mandar("pedido", { ...ped, paymentMethod: "pse" })).json();
+assert.deepEqual([w.ok, w.enviado, w.correos], [true, false, undefined]);
+assert.equal((await mandar("club", { nombre: "P", email, codigo: codigoClub(email) })).status, 410);
 delete process.env.RESEND_DRY_RUN;
 console.log("adaptador OK (6 comprobaciones)");

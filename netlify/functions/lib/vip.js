@@ -133,8 +133,8 @@ export async function obtenerOCrearCodigo(db, { email, origen }, { env, ahora = 
   if (!db) throw new SupabaseNoDisponible("sin-configurar");
   const e = normalizarEmail(email);
   const salida = (registro, nuevo) => {
-    const tipo = registro.tipo === "FV10" ? "FV10" : "FV20";
-    return { codigo: registro.codigo, tipo, pct: tipo === "FV10" ? 10 : 20, nuevo, soloBF: esCirculoBF(registro, env, ahora), registro };
+    const tipo = ["FV10", "FV15"].includes(registro.tipo) ? registro.tipo : "FV20";
+    return { codigo: registro.codigo, tipo, pct: Number(tipo.slice(2)), nuevo, usado: !!registro.usado, soloBF: esCirculoBF(registro, env, ahora), registro };
   };
   const esCirculo = origen === "circulo";
   const bfActivo = configBlackFriday(env, ahora).activo;
@@ -161,8 +161,11 @@ export async function obtenerOCrearCodigo(db, { email, origen }, { env, ahora = 
   // 2) Círculo fuera de Black Friday: su FV10 (el que ya tenga, o uno nuevo).
   const pideFV10 = esCirculo && !bfActivo;
   if (pideFV10) {
-    const p10 = await fv10DeCorreo(db, e, fetchFn);
-    if (p10) return salida(p10, false);
+    // Quien se unió cuando el código era FV15 conserva ESE: no se le da un segundo
+    // descuento de primera compra, y si ya lo gastó queda como usado.
+    const [p15, p10] = await Promise.all([codigoDeCorreo(db, e, "FV15", fetchFn), fv10DeCorreo(db, e, fetchFn)]);
+    const suyo = [p15, p10].find((c) => c && !c.usado) || p10 || p15;
+    if (suyo) return salida(suyo, false);
   }
   const tipo = pideFV10 ? "FV10" : "FV20";
   for (let i = 0; i < 5; i++) {

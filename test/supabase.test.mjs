@@ -218,13 +218,12 @@ await prueba("ventas-registrar con Supabase caído: el pedido de WhatsApp va a l
   assert.ok(salidas.some((u) => u.startsWith("https://script.google.com/")));
 });
 
-await prueba("ventas-registrar (formato viejo del sitio actual): WhatsApp a Supabase + hoja como antes", async () => {
-  const r = await procesarVenta(req({ ref: "FV-1795000000204-VIEJO", nombre: "Olga", email: "olga@example.com", telefono: "300", productos: "1× Florero Ondas (Gris)", cantidad: 1, precioUnit: 270000, subtotal: 270000, descuento: 0, envio: 40500, total: 310500, metodoPago: "WhatsApp", metodoEntrega: "Domicilio", ciudad: "Bogotá" }), { db });
-  assert.equal(r.status, 200);
-  const [p] = SB.db.pedidos;
-  assert.equal(p.origen, "whatsapp"); assert.equal(p.total, 310500); assert.equal(p.payload_raw._importesSinVerificar, true);
-  assert.equal(SB.db.pedidos_items[0].nombre, "Florero Ondas"); assert.equal(SB.db.pedidos_items[0].color, "Gris");
-  assert.ok(salidas.some((u) => u.startsWith("https://script.google.com/")));
+await prueba("ventas-registrar: el formato viejo sin verificar y los códigos que no sirven no registran nada", async () => {
+  const viejo = await procesarVenta(req({ ref: "FV-1795000000204-VIEJO", nombre: "Olga", metodoPago: "WhatsApp", total: 1 }), { db: SB.cfg, rlStore: null });
+  assert.equal(viejo.status, 400); assert.equal(SB.db.pedidos.length, 0);
+  const ref = "FV-1795000000205-CODIG";
+  const r = await procesarVenta(req({ ref, pedido: { ref, fullName: "Olga", email: "olga@example.com", paymentMethod: "whatsapp", deliveryMethod: "bucaramanga", discountCode: "FV15-ZZZZZZZ", cart: [{ id: "florero-ondas", qty: 1, name: "Florero Ondas" }] } }), { db: SB.cfg, rlStore: null, legado: null });
+  assert.equal(r.status, 409); assert.equal(r.body.error, "codigo-no-valido"); assert.equal(SB.db.pedidos.length, 0);
 });
 
 // ── Migración perezosa desde Netlify Blobs ("vip-codigos", formato de la versión anterior) ──

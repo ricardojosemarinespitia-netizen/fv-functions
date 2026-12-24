@@ -1,7 +1,7 @@
 // Prueba SIN red: `fetch` simulado (y bloqueado). Ejecutar:  node test/correos.test.mjs
 import assert from "node:assert/strict";
 import {
-  procesarSolicitud, enviarCorreos, limpiarPedido, _reiniciarLimites, codigoClub,
+  procesarSolicitud, validarPedido, enviarCorreos, limpiarPedido, _reiniciarLimites, codigoClub,
   EMAIL_FELIPE_DEFECTO, FROM_DEFECTO, MAX_BODY, LIMITES, fmt
 } from "../netlify/functions/lib/correos.js";
 
@@ -145,11 +145,18 @@ await prueba("pieza buscada por SKU si no llega id; pieza desconocida -> 400 sin
 await prueba("sin Black Friday: precio de lista y el código FV15 resta 15 %", async () => {
   const f = mockFetch();
   const d = pedidoBase(); d.discountCode = "FV15-ABCD123";
-  await procesarSolicitud(solicitud({ tipo: "pedido", datos: d }), { env: ENV_SIN_BF, fetchFn: f });
+  await procesarSolicitud(solicitud({ tipo: "pedido", datos: d }), { env: ENV_SIN_BF, fetchFn: f, verificarVip: async () => "valido" });
   const cliente = f.llamadas.find((l) => l.cuerpo.to[0] === "ana@example.com");
   // 598.000 - 89.700 (15 %) = 508.300; bucaramanga sin envío
   assert.ok(cliente.cuerpo.html.includes("FV15-ABCD123") && cliente.cuerpo.html.includes("-$89.700") && cliente.cuerpo.html.includes("$508.300"));
   assert.ok(!cliente.cuerpo.html.includes("Black Friday"));
+});
+
+await prueba("un FV15 inventado no descuenta en pedidos por WhatsApp", async () => {
+  const f = mockFetch(); const d = pedidoBase(); d.discountCode = "FV15-INVENTO";
+  await procesarSolicitud(solicitud({ tipo: "pedido", datos: d }), { env: ENV_SIN_BF, fetchFn: f, verificarVip: async () => "invalido" });
+  const c = f.llamadas.find((l) => l.cuerpo.to[0] === "ana@example.com").cuerpo.html;
+  assert.ok(!c.includes("FV15-INVENTO") && c.includes("$598.000"));
 });
 
 await prueba("con Black Friday el código no se suma (no aparece como aplicado)", async () => {
@@ -215,10 +222,13 @@ await prueba("escapa HTML en nombre, notas, dirección y color (sin XSS ni etiqu
 
 await prueba("rechaza enlaces en nombre, notas, dirección y color (anti-spam)", async () => {
   const f = mockFetch();
-  for (const m of [{ fullName: "Gana ya www.premio.com" }, { notes: "visita https://x.ru" }, { address: "bit.ly/abc" }]) {
+  for (const m of [{ fullName: "Gana ya www.premio.com" }, { address: "bit.ly/abc" }]) {
     const r = await procesarSolicitud(solicitud({ tipo: "pedido", datos: { ...pedidoBase(), ...m } }), { env: ENV, fetchFn: f });
     assert.equal(r.status, 400, JSON.stringify(m));
   }
+  // La nota no tumba el pedido: se quita el enlace, y quedan el mapa y el correo.
+  const v = validarPedido({ ...pedidoBase(), notes: "Portería https://maps.app.goo.gl/Ab1 y https://x.ru avisar a ana@gmail.com" });
+  assert.equal(v.ok, true); assert.equal(v.datos.notes, "Portería https://maps.app.goo.gl/Ab1 y [enlace quitado] avisar a ana@gmail.com");
   const d = pedidoBase(); d.cart[0].color = "http://spam.co";
   assert.equal((await procesarSolicitud(solicitud({ tipo: "pedido", datos: d }), { env: ENV, fetchFn: f })).status, 400);
   assert.equal(f.llamadas.length, 0);

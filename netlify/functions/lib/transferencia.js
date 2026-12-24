@@ -209,7 +209,7 @@ export async function procesarTransferencia(req, deps) {
     let valido = false;
     const cod = v.datos.discountCode;
     if (cod && deps.estadoDeCodigo) { try { valido = (await deps.estadoDeCodigo(cod)) === "valido"; } catch { valido = false; } }
-    const rc = recalcularPedido(v.datos, env, { vipValido: valido, circuloValido: valido });
+    const rc = recalcularPedido(v.datos, env, { vipValido: valido, circuloValido: valido, clubValido: valido });
     if (!rc.ok) return resp(400, { ok: false, error: rc.error });
     pedido = rc.datos;
   }

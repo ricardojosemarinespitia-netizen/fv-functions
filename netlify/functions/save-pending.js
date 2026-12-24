@@ -22,6 +22,7 @@
 //  (Misma protección que ya tenía av-functions/save-pending.js.)
 // ============================================================
 import { getStore } from "@netlify/blobs";
+import { carritoFirmado } from "./lib/catalogo-precios.js";
 
 // Importes que solo puede fijar el servidor (wompi-sign).
 // OJO: "cart" NO se congela — el navegador es quien tiene el nombre, el color
@@ -117,7 +118,12 @@ export default async (req) => {
     return new Response("No hay pedido pendiente con esa referencia", { status: 409, headers: H });
   }
 
+  // Con el pago ya aprobado, el navegador no puede cambiar nada más.
+  if (previo && (previo._processedAt || previo._registrado || previo._revisar)) return new Response(JSON.stringify({ ok: true, ref: order.ref, status: "done" }), { headers: H });
+
   const entrante = { ...order };
+  // Lo que solo escribe el servidor no se acepta de afuera.
+  for (const k of Object.keys(entrante)) if (k.startsWith("_") && k !== "_status") delete entrante[k];
 
   // Importes congelados: si wompi-sign ya fijó los precios, el navegador
   // no los puede cambiar.
@@ -130,14 +136,7 @@ export default async (req) => {
     // pero el precio de cada línea se corrige con el del catálogo para que el
     // correo y la hoja no muestren unos precios y se cobre otro.
     const lineas = Array.isArray(previo._serverLineas) ? previo._serverLineas : [];
-    if (lineas.length && Array.isArray(entrante.cart)) {
-      const porId = new Map(lineas.map((l) => [String(l.id), l]));
-      entrante.cart = entrante.cart.map((i) => {
-        const l = porId.get(String(i && i.id));
-        // l.precio = precio FINAL cobrado (con Black Friday); l.precioLista = lista.
-        return l ? { ...i, price: l.precio, precioLista: l.precioLista != null ? l.precioLista : l.precio, qty: l.qty, sku: l.sku || i.sku } : i;
-      });
-    }
+    if (lineas.length && Array.isArray(entrante.cart)) entrante.cart = carritoFirmado(entrante.cart, lineas);
   }
 
   const registro = {

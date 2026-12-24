@@ -22,7 +22,7 @@
 // ============================================================
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
-import { recalcularTotal, RE_CODIGO, RE_CODIGO_VIP, RE_CODIGO_CIRCULO, configBlackFriday } from "./lib/catalogo-precios.js";
+import { carritoFirmado, fueraDeZona, recalcularTotal, RE_CODIGO, RE_CODIGO_VIP, RE_CODIGO_CIRCULO, configBlackFriday } from "./lib/catalogo-precios.js";
 import { estadoCodigo } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
@@ -175,11 +175,20 @@ export default async (req) => {
   //  correo, direccion, carrito) los tiene el navegador, no esta funcion.
   try {
     const store = getStore("pedidos");
-    let previo = null;
-    try { previo = await store.get(ref, { type: "json", consistency: "strong" }); } catch {}
+    const previo = await store.get(ref, { type: "json", consistency: "strong" });
+    // Una referencia se firma una sola vez: con otro monto u otras piezas hay que empezar un pedido nuevo.
+    const huella = (t, c, ls) => JSON.stringify([t, c || null, (ls || []).map((l) => [l.id, l.qty, l.precio])]);
+    if (previo && (previo._processedAt || previo._registrado || previo._revisar || (previo._serverPriced && huella(previo.total, previo.discountCode, previo._serverLineas) !== huella(r.total, codigoAplicado, r.lineas)))) {
+      return new Response(JSON.stringify({ ok: false, error: "referencia-ya-usada" }), { status: 409, headers: H });
+    }
+    if (fueraDeZona(body.deliveryMethod, previo && previo.city)) {
+      return new Response(JSON.stringify({ ok: false, error: "ciudad-fuera-de-zona" }), { status: 400, headers: H });
+    }
     await store.setJSON(ref, {
       ...(previo || {}),
       ref,
+      ...(previo && Array.isArray(previo.cart) ? { cart: carritoFirmado(previo.cart, r.lineas) } : {}),
+      deliveryMethod: body.deliveryMethod === "bucaramanga" ? "bucaramanga" : "domicilio",
       // subtotal = precios FINALES (con Black Friday si esta activo).
       subtotal: r.subtotal,
       discountAmount: r.descuento,
@@ -191,16 +200,15 @@ export default async (req) => {
       descuentoBF: r.descuentoBF,
       bfPct: r.blackFriday.pct,
       tipoDescuento: r.tipoDescuento,
-      // Precios del catalogo, por id: save-pending corrige con esto el precio
-      // de cada linea del carrito que mande el navegador.
       _serverLineas: r.lineas,
       _serverPriced: true,
-      _status: (previo && previo._status === "done") ? "done" : "pending",
+      _status: "pending",
       _savedAt: Date.now()
     });
   } catch (e) {
-    // Nunca bloquea el pago: la firma ya es correcta y es lo que se cobra.
-    console.error("wompi-sign: no se pudo fijar el pedido en el almacen:", e.message);
+    // Sin pedido guardado no se cobra: un pago aprobado quedaría sin dueño.
+    console.error("wompi-sign: no se pudo guardar el pedido, no se entrega la firma:", e && e.message);
+    return new Response(JSON.stringify({ ok: false, error: "sin-almacen" }), { status: 503, headers: H });
   }
 
   return new Response(JSON.stringify({

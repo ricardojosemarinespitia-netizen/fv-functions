@@ -33,6 +33,19 @@ await prueba("el enlace lleva id y firma en el #, y el recorrido completo guarda
   const f = fila(id); assert.deepEqual([f.cliente_nombre, f.cliente_telefono, f.cliente_email, f.direccion, f.ciudad], ["Laura Prueba", "300 123 4567", "laura@example.com", BUENOS.direccion, BUENOS.ciudad]);
   assert.deepEqual([f.estado, f.total, f.notas], ["pagado", 987654, "nota privada"], "lo demás queda igual");
 });
+await prueba("al guardar sale la confirmación, y su botón abre el formulario con los datos", async () => {
+  const mandados = [], e2 = { ...env, RESEND_API_KEY: "re_x", EMAIL_FELIPE: "a@felipevergel.com", RESEND_FROM: "F <p@felipevergel.com>" };
+  let cae = false;
+  const d = { ...deps, env: e2, fetchFn: async (u, i) => { if (cae) throw new Error("caído"); mandados.push(JSON.parse(i.body)); return new Response('{"id":"1"}', { status: 200 }); } };
+  const id = pedido(), r = await pedir(con(id, "enviar", BUENOS), { d }); assert.deepEqual([r.s, r.correo, mandados.length], [200, true, 1]);
+  const m = mandados[0]; assert.deepEqual(m.to, ["laura@example.com"]); for (const x of ["300 123 4567", "Calle 1 # 2-3, apto 4", "Cali, Valle del Cauca", "Lámpara Caribe", "EDITAR MIS DATOS"]) assert.ok(m.html.includes(x), x);
+  const clave = m.html.match(new RegExp("/envio/#" + id + "\\.[\\w-]{43}\\.([\\w-]{43})"))[1];
+  assert.deepEqual((await pedir(con(id, "consultar", { clave }), { d })).datos, { nombre: "Laura Prueba", celular: "300 123 4567", correo: "laura@example.com", ciudad: BUENOS.ciudad, direccion: BUENOS.direccion });
+  for (const mala of ["x", clave.slice(1) + "A", firmaEnvio(id, env)]) assert.equal((await pedir(con(id, "consultar", { clave: mala }), { d })).datos, undefined);
+  assert.equal((await pedir(con(pedido({ cliente_email: "otra@example.com", cliente_telefono: "300", direccion: "x", ciudad: "y" }), "consultar", { clave }), { d })).datos, undefined);
+  await pedir(con(id, "enviar", { ...BUENOS, correo: "nueva@example.com" }), { d }); assert.equal((await pedir(con(id, "consultar", { clave }), { d })).datos, undefined, "la clave vieja muere al cambiar el correo");
+  cae = true; const f = await pedir(con(id, "enviar", BUENOS), { d }); assert.deepEqual([f.s, f.ok, f.correo], [200, true, false], "sin correo, los datos igual quedan");
+});
 await prueba("consultar nunca devuelve los datos guardados ni el valor", async () => {
   const id = pedido({ cliente_telefono: "3009998877", cliente_email: "secreto@example.com", direccion: "Carrera Secreta", ciudad: "Pasto, Nariño" });
   const r = await pedir(con(id, "consultar")); assert.equal(r.completo, true); assert.deepEqual(JSON.parse(r.texto), { ok: true, nombre: "Laura", piezas: r.piezas, completo: true });

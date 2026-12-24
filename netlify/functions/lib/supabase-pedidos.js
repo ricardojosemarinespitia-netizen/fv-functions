@@ -109,7 +109,17 @@ export async function registrarEnSupabase(ref, pedido, tx, opts = {}) {
       return { ok: false, motivo: "insert-pedido-fallo", error: rp.error };
     }
     // Con ignore-duplicates, si la referencia ya existía no vuelven filas.
-    const pedidoId = Array.isArray(rp.datos) && rp.datos[0] ? rp.datos[0].id : null;
+    const nuevoId = Array.isArray(rp.datos) && rp.datos[0] ? rp.datos[0].id : null;
+    let pedidoId = nuevoId;
+    if (!nuevoId && cart.length) {
+      // Reintento: si la vez pasada entró el pedido pero no sus piezas, se completan.
+      const g = await sbFetch(db, `/rest/v1/pedidos?referencia=eq.${encodeURIComponent(ref)}&select=id,items_lote`, { fetchFn });
+      const f = g.ok && Array.isArray(g.datos) ? g.datos[0] : null;
+      if (f && !f.items_lote) {
+        const gi = await sbFetch(db, `/rest/v1/pedidos_items?pedido_id=eq.${f.id}&select=id&limit=1`, { fetchFn });
+        if (gi.ok && Array.isArray(gi.datos) && !gi.datos.length) pedidoId = f.id;
+      }
+    }
 
     // 3) líneas (solo para un pedido nuevo: así un reintento no las duplica)
     if (pedidoId && cart.length) {
@@ -136,7 +146,7 @@ export async function registrarEnSupabase(ref, pedido, tx, opts = {}) {
       if (!gs.ok) console.error("supabase-pedidos: suscriptor compra no guardado", email, gs.error);
     }
 
-    return { ok: true, motivo: pedidoId ? "registrado" : "ya-existia" };
+    return { ok: true, motivo: nuevoId ? "registrado" : "ya-existia" };
   } catch (e) {
     console.error("supabase-pedidos: excepción no bloqueante:", e && e.message ? e.message : e);
     return { ok: false, motivo: "excepcion", error: e && e.message };

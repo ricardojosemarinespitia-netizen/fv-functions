@@ -36,7 +36,7 @@
 //    - Sin enlaces en nombre, notas, dirección ni color; límites por IP,
 //      por destinatario y global.
 // ============================================================
-import { CATALOGO, recalcularTotal, configBlackFriday, RE_CODIGO_VIP, RE_CODIGO_CIRCULO } from "./catalogo-precios.js";
+import { fueraDeZona, CATALOGO, recalcularTotal, configBlackFriday, RE_CODIGO_VIP, RE_CODIGO_CIRCULO } from "./catalogo-precios.js";
 import { CABECERAS } from "./correos-cabeceras.js";
 
 export const ORIGENES_OK = ["https://felipevergel.com", "https://www.felipevergel.com"];
@@ -175,6 +175,8 @@ function emailValido(v, err, k = "email") {
   return e;
 }
 
+const notaSegura = (t) => String(t || "").split(/(\s+)/).map((p) => RE_ENLACE.test(p) && !/^(https?:\/\/)?(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.com(\.co)?\/maps|maps\.google\.com)/i.test(p) && !/^[^\s@/:]+@[^\s@/:]+$/.test(p) ? "[enlace quitado]" : p).join("");
+
 /** Valida y normaliza un pedido que llega del navegador (los montos aún NO son de confianza). */
 export function validarPedido(datos) {
   const err = [];
@@ -196,6 +198,7 @@ export function validarPedido(datos) {
   if (!METODOS_PAGO.includes(paymentMethod)) err.push("paymentMethod: valor no permitido");
   const deliveryMethod = textoOpcional(datos, "deliveryMethod", 30, err) || "domicilio";
   if (!METODOS_ENTREGA.includes(deliveryMethod)) err.push("deliveryMethod: valor no permitido");
+  if (fueraDeZona(deliveryMethod, datos.city)) err.push("city: fuera de la zona metropolitana");
 
   const formaPago = textoOpcional(datos, "formaPago", 20, err);
   if (formaPago && (formaPago !== "transferencia" || paymentMethod !== "whatsapp")) err.push("formaPago: valor no permitido");
@@ -232,7 +235,8 @@ export function validarPedido(datos) {
     city: textoOpcional(datos, "city", 80, err, { sinEnlaces: true }),
     department: textoOpcional(datos, "department", 80, err, { sinEnlaces: true }),
     zipCode: textoOpcional(datos, "zipCode", 12, err, { sinEnlaces: true }),
-    notes: textoOpcional(datos, "notes", 600, err, { multi: true, sinEnlaces: true }),
+    // Una nota nunca tumba el pedido: el mapa y los correos se dejan, los demás enlaces se quitan.
+    notes: notaSegura(textoOpcional(datos, "notes", 600, err, { multi: true })),
     discountCode: codigo,
     discountAmount: numeroOpcional(datos, "discountAmount", err),
     subtotal: numeroOpcional(datos, "subtotal", err),
@@ -312,7 +316,7 @@ export function limpiarPedido(p) {
  * llega, por SKU. Una pieza desconocida rechaza la solicitud.
  * Si el total que vio el cliente difiere, se avisa a Felipe (avisoTotalNavegador).
  */
-export function recalcularPedido(p, env, { vipValido = false, circuloValido = false } = {}) {
+export function recalcularPedido(p, env, { vipValido = false, circuloValido = false, clubValido = false } = {}) {
   const porSku = new Map(Object.entries(CATALOGO).map(([id, x]) => [String(x.sku).toUpperCase(), id]));
   const ids = [];
   for (const i of p.cart) {
@@ -323,9 +327,8 @@ export function recalcularPedido(p, env, { vipValido = false, circuloValido = fa
   const bf = configBlackFriday(env);
   const esVip = RE_CODIGO_VIP.test(p.discountCode || "");
   const esCirculo = RE_CODIGO_CIRCULO.test(p.discountCode || "");
-  // FV15: formato válido = se aplica (igual que la pantalla; Felipe confirma
-  // por WhatsApp). FV20 y FV10: solo si Supabase los dio por válidos.
-  const r = recalcularTotal(ids.map((id, k) => ({ id, qty: p.cart[k].qty })), p.deliveryMethod, !esVip && !esCirculo && !!p.discountCode, bf, { vip: esVip && vipValido, circulo: esCirculo && circuloValido, transferencia: p.formaPago === "transferencia" });
+  // FV20, FV15 y FV10: solo si Supabase los dio por válidos. El formato no basta.
+  const r = recalcularTotal(ids.map((id, k) => ({ id, qty: p.cart[k].qty })), p.deliveryMethod, !esVip && !esCirculo && clubValido, bf, { vip: esVip && vipValido, circulo: esCirculo && circuloValido, transferencia: p.formaPago === "transferencia" });
   const cart = r.lineas.map((l, k) => ({
     id: l.id, qty: l.qty, sku: l.sku, name: l.nombre, color: p.cart[k].color, price: l.precio, precioLista: l.precioLista
   }));
@@ -640,16 +643,20 @@ function correoClubFelipe(c) {
 
 function correoVipCliente(c) {
   const esFV10 = c.tipo === "FV10" || /^FV10-/.test(c.codigo || "");
-  const pct = esFV10 ? 10 : 20;
+  const pct = Number((/^FV(\d\d)-/.exec(c.codigo || "") || [])[1]) || (esFV10 ? 10 : 20);
   const asunto = `Tu código personal del ${pct} %`;
   const nota = c.soloBF
     ? `Escríbelo en &laquo;¿Tienes un código de descuento?&raquo; al pagar. Vale solo mientras dure Black Friday. Tu 20&nbsp;% reemplaza el 15&nbsp;% de la tienda: los descuentos no se acumulan.`
     : esFV10
+    ? `Escríbelo en &laquo;¿Tienes un código de descuento?&raquo; al pagar. Si pagas con transferencia, se suma el 4&nbsp;% de descuento.`
+    : pct === 15
     ? `Escríbelo en &laquo;¿Tienes un código de descuento?&raquo; al pagar. No se suma a otros descuentos.`
     : `Escríbelo en &laquo;¿Tienes un código de descuento?&raquo; al pagar. No se suma a otros descuentos: si Black Friday está activo, tu 20&nbsp;% reemplaza el 15&nbsp;%.`;
   const notaTxt = c.soloBF
     ? `Escríbelo en "¿Tienes un código de descuento?" al pagar. Vale solo mientras dure Black Friday. Tu 20 % reemplaza el 15 % de la tienda: los descuentos no se acumulan.`
     : esFV10
+    ? `Escríbelo en "¿Tienes un código de descuento?" al pagar. Si pagas con transferencia, se suma el 4 % de descuento.`
+    : pct === 15
     ? `Escríbelo en "¿Tienes un código de descuento?" al pagar. No se suma a otros descuentos.`
     : `Escríbelo en "¿Tienes un código de descuento?" al pagar. No se suma a otros descuentos: si Black Friday está activo, tu 20 % reemplaza el 15 %.`;
   const texto =
@@ -768,6 +775,50 @@ function correoDespachadaCliente(p) {
   return { rol: "cliente", to: p.email, subject: asunto, html, text };
 }
 
+/** Un pago de Wompi que Felipe tiene que mirar a mano. */
+function correoAlertaPago(d) {
+  const T = {
+    "no-cuadra": ["No despaches todav&iacute;a", "Entr&oacute; un pago por Wompi, pero el valor no coincide con el del pedido.", "Revisa el pago en Wompi antes de preparar la pieza."],
+    "sin-datos": ["Entr&oacute; un pago sin datos", "Wompi aprob&oacute; un pago, pero no quedaron guardados los datos del cliente.", "Busca el pago en Wompi con el n&uacute;mero de pedido y escr&iacute;bele al cliente."],
+    "anulado": ["Se anul&oacute; un pago", "Wompi anul&oacute; un pago que ya estaba aprobado.", "Revisa este pedido antes de enviarlo."],
+    "codigo-repetido": ["C&oacute;digo usado dos veces", "El c&oacute;digo de descuento de este pedido ya se hab&iacute;a usado en otra compra.", "El pago s&iacute; entr&oacute;. T&uacute; decides si respetas el descuento."]
+  }[d.caso];
+  const asunto = `Revisa este pago · ${d.ref}`;
+  const html = disenar({
+    asunto, cab: urlCabecera("revisar"), alt: "Revisa un pago", eyebrow: "PEDIDO " + esc(d.ref), saludo: T[0], intro: T[1],
+    filas: filas2([["Pagado", fmt(d.pagado)], ["Valor del pedido", d.esperado ? fmt(d.esperado) : ""], ["Cliente", esc(d.nombre || "")], ["Celular", esc(d.celular || "")], ["C&oacute;digo", d.caso === "codigo-repetido" ? esc(d.codigo || "") : ""], ["Transacci&oacute;n", esc(d.tx || "")]]),
+    cierre: T[2], botones: [["ABRIR WOMPI", "https://comercios.wompi.co/"]], firma: false, pieEnlaces: false
+  });
+  const plano = (x) => x.replace(/&([aeiou])acute;/g, (_, l) => ({ a: "á", e: "é", i: "í", o: "ó", u: "ú" }[l]));
+  return { rol: "felipe", subject: asunto, html, text: `${plano(T[0])}\n\n${plano(T[1])}\n\nPedido: ${d.ref}\nPagado: ${fmt(d.pagado)}\n${d.esperado ? "Valor del pedido: " + fmt(d.esperado) + "\n" : ""}Transacción: ${d.tx || ""}\n\n${plano(T[2])}\n` };
+}
+
+/** El cliente llenó sus datos de entrega con el enlace: se le confirma con lo que quedó guardado. */
+function correoDatosEnvioCliente(d) {
+  const nombre = esc(primerNombre(d.nombre));
+  const varias = d.cart.length > 1 || d.cart.some((i) => i.qty > 1);
+  const asunto = `Recibimos tus datos de entrega${d.ref ? " · " + d.ref : ""}`;
+  const html = disenar({
+    asunto, cab: d.cart.length ? urlCabecera("compra", d.cart[0]) : CORREOS_IMG + "cab-bienvenida.jpg" + V_IMG,
+    alt: d.cart.length ? `${d.cart[0].name}, vidrio hecho a mano por Felipe Vergel` : "Vidrio hecho a mano por Felipe Vergel",
+    eyebrow: d.ref ? "PEDIDO " + esc(d.ref) : "TU PEDIDO", saludo: `${nombre ? nombre + ", ya" : "Ya"} sabemos a d&oacute;nde enviar`,
+    intro: `Tus datos quedaron guardados. Rev&iacute;salos con calma: a esta direcci&oacute;n ${varias ? "van tus piezas" : "va tu pieza"}.`,
+    piezas: d.cart.map(tarjetaPieza).join(""),
+    filas: filas2([
+      ["Recibe", esc(d.nombre)],
+      ["Celular", esc(d.celular)],
+      ["Ciudad", esc(d.ciudad)],
+      ["Direcci&oacute;n", esc(d.direccion)],
+      ["Correo", esc(d.email)]
+    ]),
+    cierre: "Si algo est&aacute; mal, c&aacute;mbialo antes de que salga del taller.",
+    botones: [["EDITAR MIS DATOS", esc(d.urlEditar)], ["H&Aacute;BLAME POR WHATSAPP", "https://wa.me/573116214726"]],
+    pie: "El bot&oacute;n para editar es solo tuyo: no lo compartas.", pieEnlaces: false
+  });
+  const text = `Hola ${d.nombre},\n\nTus datos de entrega quedaron guardados.\n\nRecibe: ${d.nombre}\nCelular: ${d.celular}\nCiudad: ${d.ciudad}\nDirección: ${d.direccion}\nCorreo: ${d.email}\n\n${lineasTexto(d.cart)}\n\nSi algo está mal, cámbialo aquí: ${d.urlEditar}\n\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726\n`;
+  return { rol: "cliente", to: d.email, subject: asunto, html, text };
+}
+
 /** Alguien que ya compró dejó su opinión: Felipe decide si sale en la página. */
 function correoOpinionFelipe(o, opts) {
   const estrellas = "★".repeat(o.nota) + "☆".repeat(5 - o.nota);
@@ -800,10 +851,13 @@ function correoCodigoApp(c) {
 export function construirCorreos(tipo, datos, opts = {}) {
   if (tipo === "pedido") return [correoPedidoFelipe(datos, opts), correoPedidoCliente(datos, opts)];
   if (tipo === "club") return [correoClubCliente(datos, opts), correoClubFelipe(datos)];
-  if (tipo === "vip") return [correoVipCliente(datos), correoVipFelipe(datos)];
+  // Reenvío a quien ya estaba en el Círculo: Felipe no recibe un «nuevo código» que no es nuevo.
+  if (tipo === "vip") return datos.reenvio ? [correoVipCliente(datos)] : [correoVipCliente(datos), correoVipFelipe(datos)];
   if (tipo === "transferencia") return [correoTransferenciaFelipe(datos, opts)];
   if (tipo === "aprobada") return [correoPedidoCliente(datos, { ...opts, pagoAprobado: true })];
   if (tipo === "despachada") return [correoDespachadaCliente(datos)];
+  if (tipo === "alerta-pago") return [correoAlertaPago(datos)];
+  if (tipo === "datos-envio") return [correoDatosEnvioCliente(datos)];
   if (tipo === "opinion") return [correoOpinionFelipe(datos, opts)];
   if (tipo === "codigo-app") return [correoCodigoApp(datos)];
   throw new Error("tipo desconocido: " + tipo);
@@ -1048,13 +1102,16 @@ export async function procesarSolicitud(req, deps = {}) {
       let circuloValido = false;
       const esVipCod = RE_CODIGO_VIP.test(datos.discountCode || "");
       const esCirculoCod = RE_CODIGO_CIRCULO.test(datos.discountCode || "");
-      if ((esVipCod || esCirculoCod) && deps.verificarVip) {
+      const esClubCod = RE_CODIGO.test(datos.discountCode || "");
+      let clubValido = false;
+      if ((esVipCod || esCirculoCod || esClubCod) && deps.verificarVip) {
         let ok = false;
         try { ok = (await deps.verificarVip(datos.discountCode)) === "valido"; } catch { ok = false; }
         vipValido = esVipCod && ok;
         circuloValido = esCirculoCod && ok;
+        clubValido = esClubCod && ok;
       }
-      const rc = recalcularPedido(datos, env, { vipValido, circuloValido });
+      const rc = recalcularPedido(datos, env, { vipValido, circuloValido, clubValido });
       if (!rc.ok) return resp(400, { ok: false, error: rc.error });
       datos = rc.datos;
     }

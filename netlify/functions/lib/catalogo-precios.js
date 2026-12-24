@@ -181,3 +181,24 @@ export function recalcularTotal(items, metodoEntrega, descuentoValido, bf = conf
     codigoMenorQueBF
   };
 }
+
+/**
+ * Carrito del pedido = lo que se firmó (piezas, cantidades y precios del servidor).
+ * Del navegador solo se toma el color y el nombre; una pieza que no se firmó no entra.
+ */
+export function carritoFirmado(cart, lineas) {
+  const libres = Array.isArray(cart) ? cart.filter((i) => i && typeof i === "object") : [];
+  return lineas.map((l) => {
+    let k = libres.findIndex((i) => String(i.id) === String(l.id) && Number(i.qty) === l.qty);
+    if (k < 0) k = libres.findIndex((i) => String(i.id) === String(l.id));
+    const i = k < 0 ? {} : libres.splice(k, 1)[0];
+    return { ...i, id: l.id, qty: l.qty, price: l.precio, precioLista: l.precioLista != null ? l.precioLista : l.precio, sku: l.sku || i.sku, name: i.name || l.nombre };
+  });
+}
+
+const llanoCiudad = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(",")[0].trim();
+/** El envío gratis es solo para la zona metropolitana. Sin ciudad escrita no se puede juzgar. */
+export function fueraDeZona(metodo, ciudad) {
+  const c = llanoCiudad(ciudad);
+  return metodo === "bucaramanga" && !!c && !/^(bucaramanga|floridablanca|(san juan de )?giron|piedecuesta)$/.test(c);
+}

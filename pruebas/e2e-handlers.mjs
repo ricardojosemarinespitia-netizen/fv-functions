@@ -32,6 +32,7 @@ if (!yaHabia) {
 }
 const limpiar = () => { if (!yaHabia) fs.rmSync(path.join(RAIZ, "node_modules"), { recursive: true, force: true }); };
 
+const M0 = () => globalThis.__BLOBS__;
 const SB = await iniciarSupabaseFalso();
 try {
   process.env.SUPABASE_URL = SB.url;
@@ -78,16 +79,10 @@ try {
   }));
   assert.equal(s.status, 200);
 
-  // 3) enviar-correo (navegador, al volver de Wompi) con montos falsos: salen los del pedido guardado
+  // 3) el navegador ya no puede confirmar un pago por Wompi
   resend.length = 0;
-  const rc = await correo(req("enviar-correo", { tipo: "pedido", datos: { ref, fullName: "Ana Prueba", email: "ana@example.com", paymentMethod: "pse", deliveryMethod: "domicilio", total: 5, subtotal: 5, cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "x", price: 1 }] } }));
-  assert.equal(rc.status, 200, await rc.clone().text());
-  assert.equal(resend.length, 2);
-  assert.ok(resend.every((c) => c.cuerpo.html.includes("$500.225")), "total del servidor");
-  assert.ok(resend.some((c) => c.cuerpo.to[0] === "avisos@felipevergel.com") && resend.some((c) => c.cuerpo.to[0] === "ana@example.com"));
-  // misma referencia con el correo de otra persona -> 403
-  const ajeno = await correo(req("enviar-correo", { tipo: "pedido", datos: { ref, fullName: "X", email: "otra@example.com", paymentMethod: "pse", cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "x", price: 1 }] } }));
-  assert.equal(ajeno.status, 403);
+  const rc = await (await correo(req("enviar-correo", { tipo: "pedido", datos: { ref, fullName: "Ana Prueba", email: "ana@example.com", paymentMethod: "pse", cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "x", price: 1 }] } }))).json();
+  assert.equal(rc.enviado, false); assert.equal(resend.length, 0);
 
   // 4) Webhook con evento firmado APPROVED -> correos "pago confirmado" con línea Black Friday
   resend.length = 0;
@@ -138,14 +133,14 @@ try {
   // 299.000 - 20 % = 239.200; envío 15 % (tramo hasta 310.000) = 35.880; total 275.080
   assert.equal(s1.resumen.descuento, 59800); assert.equal(s1.resumen.tipoDescuento, "vip"); assert.equal(s1.resumen.codigo, COD); assert.equal(s1.amountInCents, 27508000);
   await save(req("save-pending", { ref: refV1, fullName: "Vera", email: "vera@example.com", deliveryMethod: "domicilio", paymentMethod: "pse", discountCode: COD, cart: [{ id: "lampara-caribe-brisa", qty: 1, price: 299000, name: "Lámpara Caribe Brisa", color: "Azul" }] }));
-  assert.equal((await hook(firmarEvento("tx-v1", "DECLINED", refV1, 29900000))).status, 200);
+  assert.equal((await hook(firmarEvento("tx-v1", "DECLINED", refV1, s1.amountInCents))).status, 200);
   assert.equal(await ver(), "valido", "un pago rechazado no gasta el código");
   // 7b) pago APROBADO: se marca usado (aunque el navegador ya lo marcó "done")
   const refV2 = "FV-1795000000021-VIPDO";
   await sign(req("wompi-sign", { ref: refV2, items: [{ id: "lampara-caribe-brisa", qty: 1 }], deliveryMethod: "domicilio", discountCode: COD }));
   await save(req("save-pending", { ref: refV2, fullName: "Vera", email: "vera@example.com", deliveryMethod: "domicilio", paymentMethod: "pse", discountCode: COD, cart: [{ id: "lampara-caribe-brisa", qty: 1, price: 299000, name: "Lámpara Caribe Brisa", color: "Azul" }], _status: "done" }));
   resend.length = 0;
-  assert.equal((await hook(firmarEvento("tx-v2", "APPROVED", refV2, 29900000))).status, 200);
+  assert.equal((await hook(firmarEvento("tx-v2", "APPROVED", refV2, s1.amountInCents))).status, 200);
   assert.equal(await ver(), "usado", "pago aprobado gasta el código");
   // 7c) reusar el código: el servidor cobra sin descuento (el checkout no abre Wompi)
   const s3 = await (await sign(req("wompi-sign", { ref: "FV-1795000000022-VIPRE", items: [{ id: "lampara-caribe-brisa", qty: 1 }], deliveryMethod: "domicilio", discountCode: COD }))).json();
@@ -239,11 +234,53 @@ try {
     assert.equal(fc.resumen.veredictoCodigo, "sin-verificar"); assert.equal(fc.resumen.descuento, 0); assert.equal(fc.amountInCents, 29900000);
     await save(req("save-pending", { ref: "FV-1795000000040-CAIDO", fullName: "Cai", email: "cai@example.com", deliveryMethod: "bucaramanga", paymentMethod: "pse", cart: [{ id: "lampara-caribe-brisa", qty: 1, price: 299000, name: "Lámpara Caribe Brisa", color: "Azul" }] }));
     resend.length = 0;
-    assert.equal((await hook(firmarEvento("tx-c", "APPROVED", "FV-1795000000040-CAIDO", 29900000))).status, 200);
+    assert.equal((await hook(firmarEvento("tx-c", "APPROVED", "FV-1795000000040-CAIDO", 29900000))).status, 500, "sin base: Wompi debe reintentar");
     assert.equal(resend.length, 2, "los correos salen igual");
   } finally { console.error = errOrig; }
   assert.deepEqual(bloqueadas.map((u) => new URL(u).host), ["docs.google.com"], "respaldo: un envío a Google Forms");
   SB.modo = "ok";
+  assert.equal((await hook(firmarEvento("tx-c", "APPROVED", "FV-1795000000040-CAIDO", 29900000))).status, 200);
+  assert.equal(SB.db.pedidos.filter((p) => p.referencia === "FV-1795000000040-CAIDO").length, 1, "el reintento lo registra");
+
+  // 11b) Pagos que no cuadran o se pierden
+  const S0 = { deliveryMethod: "bucaramanga" }, pieza = (id, qty) => [{ id, qty }];
+  const firmar = async (r, items, x = {}) => { const q = await sign(req("wompi-sign", { ref: r, items, ...S0, ...x })); return { s: q.status, ...(await q.json()) }; };
+  const guardar = (r, cart, x = {}) => save(req("save-pending", { ref: r, fullName: "Mar", email: "mar@example.com", city: "Girón", deliveryMethod: "bucaramanga", paymentMethod: "pse", cart, ...x }));
+  const err0 = console.error; console.error = () => {};
+  try {
+    // misma referencia con otras piezas: no se firma
+    const rA = "FV-1795000000060-AAAAA"; await guardar(rA, [{ id: "candelabro-arco", qty: 1, color: "Ámbar", name: "Candelabro" }]);
+    const fA = await firmar(rA, pieza("candelabro-arco", 1)); assert.equal(fA.s, 200);
+    assert.deepEqual([(await firmar(rA, pieza("lampara-caribe-brisa", 5))).s, (await firmar(rA, pieza("candelabro-arco", 1))).s], [409, 200]);
+    // pagar otro monto: no entra como venta y Felipe recibe el aviso
+    resend.length = 0;
+    assert.equal((await hook(firmarEvento("tx-A", "APPROVED", rA, 100000))).status, 200);
+    assert.ok(!SB.db.pedidos.some((p) => p.referencia === rA)); assert.equal(resend.length, 1);
+    assert.deepEqual([resend[0].cuerpo.to[0], resend[0].cuerpo.subject], ["avisos@felipevergel.com", "Revisa este pago · " + rA]); assert.match(resend[0].cuerpo.html, /No despaches/);
+    // pieza que no se firmó: fuera. Dos colores de la misma pieza: se conservan.
+    const rB = "FV-1795000000061-BBBBB"; await guardar(rB, [{ id: "candelabro-arco", qty: 3, color: "Azul", name: "C" }, { id: "candelabro-arco", qty: 1, color: "Verde", name: "C" }]);
+    const fB = await firmar(rB, [...pieza("candelabro-arco", 3), ...pieza("candelabro-arco", 1)]);
+    await guardar(rB, [{ id: "candelabro-arco", qty: 1, color: "Verde", name: "C" }, { id: "candelabro-arco", qty: 3, color: "Azul", name: "C" }, { id: "lampara-caribe-brisa", qty: 10, name: "L" }], { _status: "done", _processedAt: 1 });
+    resend.length = 0; assert.equal((await hook(firmarEvento("tx-B", "APPROVED", rB, fB.amountInCents))).status, 200); assert.equal(resend.length, 2);
+    const pB = SB.db.pedidos.find((p) => p.referencia === rB);
+    assert.deepEqual(SB.db.pedidos_items.filter((i) => i.pedido_id === pB.id).map((i) => [i.color, i.cantidad]).sort(), [["Azul", 3], ["Verde", 1]]);
+    // después de pagado, nadie cambia el pedido; y si se anula, Felipe se entera
+    await guardar(rB, [], { address: "OTRA" }); assert.ok(!/OTRA/.test(M0().get("pedidos/" + rB)));
+    resend.length = 0; await hook(firmarEvento("tx-B", "VOIDED", rB, fB.amountInCents)); assert.equal(resend.length, 1);
+    // pago aprobado sin pedido guardado: aviso
+    resend.length = 0; assert.equal((await hook(firmarEvento("tx-N", "APPROVED", "FV-1795000000062-NADIE", 5000000))).status, 200); assert.equal(resend.length, 1);
+    // Resend caído: 500 y al reintentar sí salen
+    const rC = "FV-1795000000063-CCCCC"; await guardar(rC, [{ id: "candelabro-arco", qty: 1, name: "C" }]); const fC = await firmar(rC, pieza("candelabro-arco", 1));
+    const bueno = globalThis.fetch; globalThis.fetch = async (u, i) => String(u).includes("api.resend.com") ? new Response("no", { status: 500 }) : bueno(u, i);
+    assert.equal((await hook(firmarEvento("tx-C", "APPROVED", rC, fC.amountInCents))).status, 500); globalThis.fetch = bueno;
+    // y si faltaron las piezas, el reintento las completa
+    const pC = SB.db.pedidos.find((p) => p.referencia === rC); SB.db.pedidos_items = SB.db.pedidos_items.filter((i) => i.pedido_id !== pC.id);
+    resend.length = 0; assert.equal((await hook(firmarEvento("tx-C", "APPROVED", rC, fC.amountInCents))).status, 200); assert.equal(resend.length, 2);
+    assert.equal(SB.db.pedidos_items.filter((i) => i.pedido_id === pC.id).length, 1);
+    // envío gratis con ciudad de afuera: no se firma
+    const rD = "FV-1795000000064-DDDDD"; await guardar(rD, [{ id: "candelabro-arco", qty: 1, name: "C" }], { city: "Bogotá, D.C." });
+    assert.deepEqual([(await firmar(rD, pieza("candelabro-arco", 1))).error, (await firmar(rD, pieza("candelabro-arco", 1), { deliveryMethod: "domicilio" })).ok], ["ciudad-fuera-de-zona", true]);
+  } finally { console.error = err0; }
 
   // 12) Migración perezosa: FV20 pedido en /vip con el servidor ANTERIOR (solo en Blobs "vip-codigos")
   const M = globalThis.__BLOBS__;

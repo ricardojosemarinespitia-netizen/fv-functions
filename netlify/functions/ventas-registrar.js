@@ -24,10 +24,11 @@
 // ============================================================
 import { validarPedido, recalcularPedido, dentroDelLimite } from "./lib/correos.js";
 import { registrarEnSupabase } from "./lib/supabase-pedidos.js";
-import { estadoCodigo, RE_FV20, RE_FV10 } from "./lib/vip.js";
+import { estadoCodigo, RE_FV20, RE_FV15, RE_FV10 } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
 import { avisarPush } from "./lib/app/push.js";
+import { configBlackFriday } from "./lib/catalogo-precios.js";
 
 // Hoja "Ventas" (Apps Script "PAGINA WEB"): SOLO respaldo.
 const VENTAS_API = "https://script.google.com/macros/s/AKfycbz9BVbko_lCUMGsSHmSTn8Pu3Kd9L3LFSB6uhaqQZNn6Qi7iK4Hs5bcD3GoR6EBwYc8Jw/exec";
@@ -70,16 +71,6 @@ async function aLaHoja(payload) {
   }
 }
 
-// "1× Florero Ondas (Gris)\n2× ..." -> líneas (formato viejo, sin catálogo).
-function lineasDeTexto(txt, precioUnit) {
-  const lineas = String(txt || "").split("\n").map((l) => l.trim()).filter(Boolean);
-  return lineas.map((l) => {
-    const m = l.match(/^(\d+)\s*[×xX]\s*(.+?)\s*\(([^)]+)\)\s*$/);
-    const qty = m ? Number(m[1]) || 1 : 1;
-    return { qty, name: m ? m[2].trim() : l, color: m ? m[3].trim() : null, price: lineas.length === 1 ? Number(precioUnit) || 0 : 0 };
-  });
-}
-
 /** Lógica sin Netlify (probada sin red). deps: {db?, env?, fetchFn?, ahora?, rlStore?} */
 export async function procesarVenta(req, deps = {}) {
   const H = cabeceras(req.origen);
@@ -108,11 +99,12 @@ export async function procesarVenta(req, deps = {}) {
     if (!(await dentroDelLimite("venta", req.ip || "-", v.datos.email, { store: deps.rlStore, ahora: deps.ahora }))) {
       return resp(429, { ok: false, error: "demasiadas-solicitudes" });
     }
-    let vipValido = false;
-    if (RE_FV20.test(v.datos.discountCode || "")) vipValido = (await estadoCodigo(db, v.datos.discountCode, { env, legado: deps.legado !== undefined ? deps.legado : await abrirLegado() })).estado === "valido";
-    let circuloValido = false;
-    if (RE_FV10.test(v.datos.discountCode || "")) circuloValido = (await estadoCodigo(db, v.datos.discountCode, { env, legado: null })).estado === "valido";
-    const rc = recalcularPedido(v.datos, env, { vipValido, circuloValido });
+    // Un código que no sirve no registra el pedido: el cliente vería un precio y Felipe otro.
+    const cod = v.datos.discountCode || "";
+    let ver = "";
+    if (cod) ver = (await estadoCodigo(db, cod, { env, fetchFn: deps.fetchFn, legado: RE_FV20.test(cod) ? (deps.legado !== undefined ? deps.legado : await abrirLegado()) : null })).estado;
+    if (cod && ver !== "valido" && !(RE_FV15.test(cod) && configBlackFriday(env).activo)) return resp(409, { ok: false, error: "codigo-no-valido", estado: ver });
+    const rc = recalcularPedido(v.datos, env, { vipValido: RE_FV20.test(cod), circuloValido: RE_FV10.test(cod), clubValido: RE_FV15.test(cod) && ver === "valido" });
     if (!rc.ok) return resp(400, { ok: false, error: rc.error });
     const pedido = { ...rc.datos, paymentMethod: "whatsapp" };
     const r = await registrarEnSupabase(ref, pedido, null, { db, origen: "whatsapp", estado: "PENDIENTE", fetchFn: deps.fetchFn });
@@ -133,23 +125,7 @@ export async function procesarVenta(req, deps = {}) {
     return resp(200, { ok: true, registrado: false, respaldo: hoja ? "hoja" : "ninguno" });
   }
 
-  // ── Formato viejo (sitio sin actualizar) ───────────────────
-  const esWhatsapp = /whatsapp/i.test(String(body.metodoPago || ""));
-  if (esWhatsapp && db) {
-    const pedido = {
-      fullName: body.nombre || null, email: body.email || null, phone: body.telefono || null, docId: body.documento || null,
-      address: body.direccion || null, city: body.ciudad || null, department: body.departamento || null, zipCode: body.codigoPostal || null,
-      notes: body.notas || null, deliveryMethod: /bucaramanga/i.test(String(body.metodoEntrega || "")) ? "bucaramanga" : "domicilio",
-      paymentMethod: "whatsapp", subtotal: Number(body.subtotal) || 0, discountAmount: Number(body.descuento) || 0,
-      shipping: Number(body.envio) || 0, total: Number(body.total) || 0,
-      cart: lineasDeTexto(body.productos, body.precioUnit), _importesSinVerificar: true
-    };
-    const r = await registrarEnSupabase(ref, pedido, null, { db, origen: "whatsapp", estado: "PENDIENTE", fetchFn: deps.fetchFn });
-    if (!r.ok) console.error("ventas-registrar: Supabase no registró", ref, r.motivo);
-  }
-  // Mientras el sitio viejo siga publicado, la hoja recibe lo mismo que antes.
-  await aLaHoja({ ...body, action: "registrar" });
-  return resp(200, { ok: true });
+  return resp(400, { ok: false, error: "datos-invalidos" });
 }
 
 export default async (req) => {
@@ -158,6 +134,6 @@ export default async (req) => {
     origen: req.headers.get("origin") || "",
     ip: req.headers.get("x-nf-client-connection-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "desconocida",
     cuerpo: req.method === "POST" ? await req.text() : ""
-  }, { avisar: avisarPush });
+  }, { avisar: avisarPush, rlStore: await import("@netlify/blobs").then((b) => b.getStore("correos-limite")).catch(() => null) });
   return new Response(r.body ? JSON.stringify(r.body) : null, { status: r.status, headers: r.headers });
 };
