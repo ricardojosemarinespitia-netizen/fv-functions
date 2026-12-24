@@ -13,6 +13,8 @@ export const MEDIOS = ["bancolombia", "llave", "nequi", "wompi", "efectivo", "ot
 export const CATEGORIAS_GASTO = ["infraestructura", "servicios", "materiales", "personal", "marketing", "otros"];
 export const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const RE_MES = /^20\d\d-(0[1-9]|1[0-2])$/;
+/** Mismo texto que usa la app al despachar. */
+export const EN_PERSONA = "Entrega en persona";
 const TOPE = 2_000_000_000; // cabe en integer
 
 export class Falta extends Error { constructor(mensaje) { super(mensaje); this.falta = true; } }
@@ -34,6 +36,7 @@ export function fecha(v) {
   return v;
 }
 export const uno = (v, lista, nombre) => { exigir(lista.includes(v), `Elige ${nombre}.`); return v; };
+export const booleano = (v, nombre) => { exigir(typeof v === "boolean", `Revisa ${nombre}.`); return v; };
 export const entero = (v, min, max, nombre) => { exigir(Number.isInteger(v) && v >= min && v <= max, `Revisa ${nombre}.`); return v; };
 export function correo(v) {
   const t = texto(v, 120, "el correo");
@@ -97,7 +100,7 @@ export function tiempos(fila, estado, ahoraIso) {
   return t;
 }
 
-export const COLUMNAS = "id,referencia,fecha_pedido,creado_en,cliente_nombre,cliente_telefono,cliente_email,direccion,ciudad,canal,medio_pago,estado,subtotal,descuento,descuento_pct,envio,total,notas,transportadora,guia,pagado_en,despachado_en,entregado_en,origen,comprobante_en,items_lote,aviso_despacho";
+export const COLUMNAS = "id,referencia,fecha_pedido,creado_en,cliente_nombre,cliente_telefono,cliente_email,direccion,ciudad,canal,medio_pago,estado,subtotal,descuento,descuento_pct,envio,total,notas,transportadora,guia,pagado_en,despachado_en,entregado_en,origen,comprobante_en,items_lote,aviso_despacho,quitado_en";
 
 const sinTildes = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 export const buscable = sinTildes;

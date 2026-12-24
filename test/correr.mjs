@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const JUNTOS = ["test/correos.test.mjs", "test/adaptador.test.mjs", "test/vip.test.mjs", "test/supabase.test.mjs", "test/meta-capi.test.mjs", "test/transferencia.test.mjs", "test/opiniones.test.mjs", "test/app.test.mjs", "test/importador.test.mjs", "pruebas/sql-app.mjs"];
+const JUNTOS = ["test/correos.test.mjs", "test/adaptador.test.mjs", "test/vip.test.mjs", "test/supabase.test.mjs", "test/meta-capi.test.mjs", "test/transferencia.test.mjs", "test/opiniones.test.mjs", "test/datos-envio.test.mjs", "test/app.test.mjs", "test/importador.test.mjs", "pruebas/sql-app.mjs"];
 const correr = (f) => new Promise((ok) => {
   let s = ""; const p = spawn(process.execPath, ["--no-warnings", f], { cwd: RAIZ });
   for (const c of [p.stdout, p.stderr]) c.on("data", (d) => { s += d; });

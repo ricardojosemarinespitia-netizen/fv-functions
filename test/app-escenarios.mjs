@@ -7,6 +7,7 @@ import { crearSesion, leerSesion, autorizados } from "../netlify/functions/lib/a
 import { avisarPush, armarAviso, endpointValido, clavesVapid } from "../netlify/functions/lib/app/push.js";
 import { procesarTransferencia } from "../netlify/functions/lib/transferencia.js";
 import { registrarEnSupabase } from "../netlify/functions/lib/supabase-pedidos.js";
+import { procesarDatosEnvio } from "../netlify/functions/lib/datos-envio.js";
 import { procesarVenta } from "../netlify/functions/ventas-registrar.js";
 import { _reiniciarLimites } from "../netlify/functions/lib/correos.js";
 
@@ -206,6 +207,15 @@ export async function correr(base) {
     const c = alCliente("ana@example.com")[0]; assert.ok(!c.html.includes("interna") && c.html.includes("para regalo"));
   });
 
+  await prueba("quitar: solo un cancelado, desaparece de la app y no se puede recuperar; la fila queda en la base", async () => {
+    const a = await crear({ estado: "pagado" }), x = await crear({ estado: "cancelado" });
+    assert.equal((await llamar("pedido-quitar", { id: a.id })).s, 409); assert.equal((await llamar("pedido-quitar", { id: crypto.randomUUID() })).s, 404); assert.equal((await llamar("pedido-quitar", { id: x.id }, { token: "" })).s, 401);
+    for (let i = 0; i < 2; i++) assert.equal((await llamar("pedido-quitar", { id: x.id })).s, 200);
+    const l = await llamar("pedidos"); assert.deepEqual([l.pedidos.length, l.conteos.cancelado, l.pedidos[0].id], [1, 0, a.id]);
+    assert.equal((await llamar("pedido-estado", { id: x.id, estado: "pagado", desde: "cancelado" })).s, 404); assert.equal((await llamar("pedido-editar", { id: x.id, notas: "x" })).s, 404);
+    assert.equal((await base.filas("pedidos")).length, 2);
+  });
+
   // ── Dinero ──
   await prueba("resumen: solo cuenta lo pagado, categorías y canales suman las ventas, y los gastos restan", async () => {
     await crear({ estado: "pagado", descuento_pct: 7, items: [{ producto_id: "lampara-caribe-brisa", cantidad: 1, precio: 299000 }, { producto_id: "candelabro-arco", cantidad: 3, precio: 33333 }] });
@@ -217,6 +227,9 @@ export async function correr(base) {
     assert.equal(r.ventas, Math.round(398999 * 0.93) + 598000); assert.equal(r.num_pedidos, 2); assert.equal(suma(r.por_canal), r.ventas); assert.equal(suma(r.por_categoria), r.ventas);
     assert.equal(r.gastos, 200000); assert.equal(r.queda, r.ventas - 200000); assert.equal(r.por_verificar_valor, 598000);
     assert.equal(r.meses.length, 6); assert.deepEqual(r.meses[4], { mes: "2026-11", ventas: 598000, gastos: 0 });
+    const y = await llamar("resumen", null, { params: { anio: "2026" } });
+    assert.deepEqual([y.ventas, y.gastos, y.num_pedidos, y.por_verificar_valor, y.meses.length, y.meses[0].mes, y.meses[11].ventas], [r.ventas + 598000, 200000, 3, 598000, 12, "2026-01", r.ventas]);
+    assert.equal(suma(y.por_canal), y.ventas); assert.equal(suma(y.por_categoria), y.ventas); assert.equal((await llamar("resumen", null, { params: { anio: "2025" } })).ventas, 0); assert.equal((await llamar("resumen", null, { params: { anio: "x" } })).s, 400);
     for (let i = 0; i < 2; i++) assert.equal((await llamar("gasto-borrar", { id: otro.id })).s, 200); assert.equal((await llamar("gasto-borrar", { id: crypto.randomUUID() })).s, 404);
     r = await llamar("gastos", null, { params: { mes: "2026-12" } }); assert.equal(r.gastos.length, 1); assert.equal((await base.filas("gastos")).length, 2, "borrado lógico");
     for (const m of [{ valor: 0 }, { valor: 1.5 }, { categoria: "x" }, { concepto: "" }]) assert.equal((await llamar("gasto-nuevo", { ...g, ...m })).s, 400); assert.equal((await llamar("gastos")).s, 400);
@@ -245,6 +258,22 @@ export async function correr(base) {
     assert.equal(await avisarPush("nuevo", {}, { ...d, espera: 20, enviar: () => new Promise(() => {}) }), 0); assert.equal(await avisarPush("nuevo", {}, { ...d, store: { list: async () => { throw new Error("x"); } } }), 0);
     await avisarPush("nuevo", {}, { ...d, enviar: async () => { throw Object.assign(new Error("x"), { statusCode: 410 }); } }); assert.equal((await e.push.list({ prefix: "sub-" })).blobs.length, 0, "celular dado de baja");
     await llamar("push-alta", { subscription: sub }); assert.equal((await llamar("push-baja", { endpoint: sub.endpoint })).s, 200); assert.equal((await e.push.list({ prefix: "sub-" })).blobs.length, 0);
+  });
+  await prueba("entrega en persona: se guarda como transportadora y se puede quitar sin tocar una de verdad", async () => {
+    const p = await crear({ en_persona: true }); assert.equal(p.transportadora, "Entrega en persona"); assert.equal((await crear()).transportadora, null); assert.equal((await crear({ en_persona: false })).transportadora, null);
+    const editar = async (en_persona) => llamar("pedido-editar", { id: p.id, en_persona });
+    assert.equal((await editar(false)).pedido.transportadora, null); assert.equal((await editar(true)).pedido.transportadora, "Entrega en persona"); assert.equal((await editar("si")).s, 400); assert.equal((await llamar("pedido-nuevo", venta({ en_persona: 1 }))).s, 400);
+    await llamar("pedido-estado", { id: p.id, estado: "despachado", desde: "por_verificar", transportadora: "TCC", guia: "G1" });
+    const r = (await editar(false)).pedido; assert.deepEqual([r.transportadora, r.guia], ["TCC", "G1"]); const s = (await editar(true)).pedido; assert.deepEqual([s.transportadora, s.guia], ["Entrega en persona", null]);
+  });
+  await prueba("enlace de datos: solo con sesión; el cliente los llena y Felipe los ve en el pedido", async () => {
+    const p = await crear({ correo: "" }); assert.equal((await llamar("pedido-enlace", { id: p.id }, { token: "" })).s, 401); assert.equal((await llamar("pedido-enlace", { id: crypto.randomUUID() })).s, 404); assert.equal((await llamar("pedido-enlace", { id: "x" })).s, 400);
+    const { enlace } = await llamar("pedido-enlace", { id: p.id }), [id, firma] = new URL(enlace).hash.slice(1).split("."); assert.ok(enlace.startsWith("https://felipevergel.com/envio/#" + p.id + "."));
+    const cliente = (x) => procesarDatosEnvio({ metodo: "POST", origen: O, ip: "5.5.5.5", cuerpo: JSON.stringify({ id, firma, ...x }) }, { env: e.env, db: base.cfg, dbFetch: base.fetch });
+    const c = JSON.parse((await cliente({ accion: "consultar" })).body); assert.deepEqual([c.nombre, c.completo, c.piezas.length], ["Cliente", false, 1]);
+    assert.equal((await cliente({ accion: "enviar", nombre: "Laura Prueba", celular: "3001234567", correo: "laura@example.com", direccion: "Calle 1", ciudad: "Cali, Valle del Cauca" })).status, 200);
+    const v = (await llamar("pedidos", null, { params: { q: p.referencia } })).pedidos[0]; assert.deepEqual([v.cliente, v.celular, v.correo, v.direccion, v.ciudad, v.total, v.estado], ["Laura Prueba", "3001234567", "laura@example.com", "Calle 1", "Cali, Valle del Cauca", p.total, p.estado]);
+    await llamar("pedido-estado", { id: p.id, estado: "despachado", desde: "por_verificar" }); const x = await llamar("pedido-enlace", { id: p.id }); assert.deepEqual([x.s, x.pedido.estado], [409, "despachado"]); assert.equal((await cliente({ accion: "consultar" })).status, 409);
   });
   await prueba("los registros del servidor no llevan datos del cliente", async (gritos) => {
     const p = await crear(); e.resend.s = 500; await llamar("pedido-estado", { id: p.id, estado: "pagado", desde: "por_verificar", avisar: true }); base.fallar(true); await llamar("pedidos"); await llamar("pedido-nuevo", venta()); base.fallar(false);

@@ -960,6 +960,8 @@ export const LIMITES = {
   transferencia: { ip: 8, destinatario: 5, global: 60, ventanaMs: 60 * 60 * 1000 },
   // opiniones.js (opiniones de compradores)
   opinion: { ip: 6, destinatario: 4, global: 40, ventanaMs: 60 * 60 * 1000 },
+  // datos-envio.js (el cliente llena sus datos). "destinatario" es el pedido.
+  datosEnvio: { ip: 40, destinatario: 20, global: 400, ventanaMs: 60 * 60 * 1000 },
   // app-ventas: pedir código y escribirlo. El tope por código (5 intentos) lo cuida la base.
   appEntrar: { ip: 10, destinatario: 8, global: 200, ventanaMs: 60 * 60 * 1000 },
   appVerificar: { ip: 30, destinatario: 30, global: 2000, ventanaMs: 60 * 60 * 1000 }

@@ -12,6 +12,7 @@ import { ORIGENES_OK, dentroDelLimite, enviarCorreos } from "../correos.js";
 import { leerItems, pedidoParaCorreo } from "../supabase-pedidos.js";
 import { aprobarPago } from "../transferencia.js";
 import { configurada, normalizar, RE_CORREO, autorizados, pedirCodigo, revisarCodigo, crearSesion, leerSesion } from "./acceso.js";
+import { ABIERTOS, enlaceEnvio } from "../datos-envio.js";
 import { clavesVapid, altaPush, bajaPush } from "./push.js";
 import * as D from "./datos.js";
 
@@ -21,7 +22,7 @@ const G = "/rest/v1/gastos";
 const PUBLICAS = { entrar: "POST", verificar: "POST" };
 const PRIVADAS = {
   pedidos: "GET", gastos: "GET", resumen: "GET", "push-clave": "GET",
-  "pedido-nuevo": "POST", "pedido-estado": "POST", "pedido-editar": "POST",
+  "pedido-nuevo": "POST", "pedido-estado": "POST", "pedido-editar": "POST", "pedido-enlace": "POST", "pedido-quitar": "POST",
   "gasto-nuevo": "POST", "gasto-borrar": "POST", "push-alta": "POST", "push-baja": "POST"
 };
 
@@ -40,7 +41,7 @@ function cabeceras(origen, permitidos) {
 
 /**
  * @param {{metodo, origen, ip, params:URLSearchParams, autorizacion, cuerpo}} req
- * @param {{env, db, dbFetch?, fetchFn?, rlStore?, pushStore?, transfStore?, ahora?, alEnviar?, origenes?, pisoMs?}} deps
+ * @param {{env, db, dbFetch?, fetchFn?, rlStore?, pushStore?, transfStore?, ahora?, alEnviar?, origenes?, sitio?, pisoMs?}} deps
  * @returns {Promise<{status, headers, body:string|null}>}
  */
 export async function procesarApp(req, deps) {
@@ -100,7 +101,7 @@ async function filaPor(c, campo, valor, columnas = D.COLUMNAS) {
 }
 async function filaObligada(c, campo, valor, columnas) {
   const f = await filaPor(c, campo, valor, columnas);
-  if (!f) throw falla(404, "no-existe", "Ese pedido no existe.");
+  if (!f || f.quitado_en) throw falla(404, "no-existe", "Ese pedido no existe.");
   return f;
 }
 const pedidoDe = async (c, f) => (await conItems(c, [f]))[0];
@@ -142,7 +143,7 @@ const ACCIONES = {
   async pedidos(c) {
     const estado = c.params.get("estado"), mes = mesPedido(c), q = D.buscable(D.texto(c.params.get("q"), 80, "la búsqueda"));
     if (estado && estado !== "revisar") D.uno(estado, D.ESTADOS, "un estado válido");
-    const filas = await leerTodo(c, `${P}?select=${D.COLUMNAS}${mes ? enMes("fecha_pedido", D.inicioMes(mes), D.inicioMes(D.sumarMes(mes, 1))) : ""}&order=fecha_pedido.desc,id`);
+    const filas = await leerTodo(c, `${P}?select=${D.COLUMNAS}&quitado_en=is.null${mes ? enMes("fecha_pedido", D.inicioMes(mes), D.inicioMes(D.sumarMes(mes, 1))) : ""}&order=fecha_pedido.desc,id`);
     const conteos = Object.fromEntries([...D.ESTADOS, "revisar"].map((e) => [e, 0]));
     let ps;
     if (q) {
@@ -169,7 +170,8 @@ const ACCIONES = {
       cliente_telefono: D.texto(b.celular, 30, "el celular"), cliente_email: D.correo(b.correo), direccion: D.texto(b.direccion, 200, "la dirección"), ciudad: D.texto(b.ciudad, 80, "la ciudad"),
       canal: D.uno(b.canal, D.CANALES, "por dónde vendiste"), medio_pago: D.uno(b.medio_pago, D.MEDIOS, "el medio de pago"), metodo_pago: b.medio_pago,
       notas: D.texto(b.notas, 600, "las notas", { multi: true }), estado, estado_pago: D.VENDIDOS.includes(estado) ? "APPROVED" : "PENDIENTE",
-      ...D.tiempos({}, estado, ahora), ...D.cuentas(items, pct), descuento_pct: pct, envio: 0
+      ...D.tiempos({}, estado, ahora), ...D.cuentas(items, pct), descuento_pct: pct, envio: 0,
+      transportadora: b.en_persona !== undefined && D.booleano(b.en_persona, "la entrega") ? D.EN_PERSONA : null
     };
     const r = await sbFetch(c.db, `${P}?on_conflict=idem`, { method: "POST", prefer: "resolution=ignore-duplicates,return=representation", body: [fila], fetchFn: c.dbFetch });
     if (!r.ok) throw sinBase(r);
@@ -231,6 +233,11 @@ const ACCIONES = {
     if (hay("direccion")) cambios.direccion = D.texto(b.direccion, 200, "la dirección");
     if (hay("ciudad")) cambios.ciudad = D.texto(b.ciudad, 80, "la ciudad");
     if (hay("notas")) cambios.notas = D.texto(b.notas, 600, "las notas", { multi: true });
+    if (hay("en_persona")) {
+      // Al quitarla solo se borra ese texto: una transportadora de verdad no se toca.
+      if (D.booleano(b.en_persona, "la entrega")) Object.assign(cambios, { transportadora: D.EN_PERSONA, guia: null });
+      else if (f.transportadora === D.EN_PERSONA) cambios.transportadora = null;
+    }
     if (hay("medio_pago")) cambios.medio_pago = D.uno(b.medio_pago, D.MEDIOS, "el medio de pago");
     if (hay("canal")) {
       cambios.canal = D.uno(b.canal, D.CANALES, "por dónde vendiste");
@@ -262,6 +269,23 @@ const ACCIONES = {
       return { pedido: await pedidoDe(c, x) };
     }
     return { pedido: await pedidoDe(c, nueva) };
+  },
+
+  /** Quita de la app un pedido cancelado, para siempre. La fila queda en la base con quitado_en. */
+  async "pedido-quitar"(c) {
+    const id = D.uuid(c.b.id, "el pedido"), f = await filaPor(c, "id", id);
+    if (!f) throw falla(404, "no-existe", "Ese pedido no existe.");
+    if (f.quitado_en) return {};
+    if (f.estado !== "cancelado" || !(await parchar(c, `${P}?id=eq.${id}&estado=eq.cancelado`, { quitado_en: new Date(c.ahora).toISOString() })))
+      throw falla(409, "ya-cambio", "Solo se quitan los pedidos cancelados.", { pedido: await pedidoDe(c, await filaObligada(c, "id", id)) });
+    return {};
+  },
+
+  /** Enlace para que el cliente llene sus datos de entrega (lib/datos-envio.js). */
+  async "pedido-enlace"(c) {
+    const f = await filaObligada(c, "id", D.uuid(c.b.id, "el pedido"));
+    if (!ABIERTOS.includes(f.estado)) throw falla(409, "ya-cambio", "Este pedido ya no necesita datos de envío.", { pedido: await pedidoDe(c, f) });
+    return { enlace: enlaceEnvio(f.id, c.env, c.sitio) };
   },
 
   async gastos(c) {
@@ -298,22 +322,26 @@ const ACCIONES = {
   },
 
   async resumen(c) {
-    const mes = mesPedido(c, true), primero = D.sumarMes(mes, -5), fin = D.sumarMes(mes, 1);
+    // Un mes (con los 6 últimos para comparar) o un año completo: ?mes=2026-12 o ?anio=2026
+    const anio = c.params.get("anio");
+    if (anio && !/^20\d\d$/.test(anio)) throw new D.Falta("Revisa el año.");
+    const mes = anio ? null : mesPedido(c, true), cuantos = anio ? 12 : 6;
+    const primero = anio ? anio + "-01" : D.sumarMes(mes, -5), fin = D.sumarMes(primero, cuantos), cuenta = (m) => !!anio || m === mes;
     const [filas, gastos] = await Promise.all([
       leerTodo(c, `${P}?select=id,fecha_pedido,estado,canal,total,items_lote&estado=in.(por_verificar,revisar,${D.VENDIDOS.join(",")})${enMes("fecha_pedido", D.inicioMes(primero), D.inicioMes(fin))}&order=fecha_pedido,id`),
       leerTodo(c, `${G}?select=id,fecha,valor&borrado_en=is.null${enMes("fecha", primero + "-01", fin + "-01")}&order=fecha,id`)
     ]);
-    const meses = Array.from({ length: 6 }, (_, i) => ({ mes: D.sumarMes(primero, i), ventas: 0, gastos: 0 })), por = new Map(meses.map((m) => [m.mes, m]));
+    const meses = Array.from({ length: cuantos }, (_, i) => ({ mes: D.sumarMes(primero, i), ventas: 0, gastos: 0 })), por = new Map(meses.map((m) => [m.mes, m]));
     const delMes = [];
     let porVerificar = 0, sinClasificar = 0;
     // «revisar» solo lo trae el Excel: Felipe lo escribió como venta y olvidó el estado. Suma,
     // para que cada mes dé lo mismo que su hoja, y se informa aparte en sin_clasificar_valor.
     for (const f of filas) {
       const m = D.diaCo(f.fecha_pedido).slice(0, 7);
-      if (f.estado === "por_verificar") { if (m === mes) porVerificar += f.total; continue; }
+      if (f.estado === "por_verificar") { if (cuenta(m)) porVerificar += f.total; continue; }
       por.get(m).ventas += f.total;
-      if (m === mes && f.estado === "revisar") sinClasificar += f.total;
-      if (m === mes && (f.total || f.estado !== "revisar")) delMes.push(f);
+      if (cuenta(m) && f.estado === "revisar") sinClasificar += f.total;
+      if (cuenta(m) && (f.total || f.estado !== "revisar")) delMes.push(f);
     }
     for (const g of gastos) por.get(g.fecha.slice(0, 7)).gastos += g.valor;
     const porCanal = {}, porCategoria = {}, items = new Map(delMes.map((f) => [f.id, []]));
@@ -331,8 +359,8 @@ const ACCIONES = {
       });
       if (!suyos.length) porCategoria.otros = (porCategoria.otros || 0) + f.total;
     }
-    const m = por.get(mes);
-    return { mes, ventas: m.ventas, num_pedidos: delMes.length, gastos: m.gastos, queda: m.ventas - m.gastos, por_verificar_valor: porVerificar, sin_clasificar_valor: sinClasificar, por_canal: porCanal, por_categoria: porCategoria, meses };
+    const m = anio ? meses.reduce((s, x) => ({ ventas: s.ventas + x.ventas, gastos: s.gastos + x.gastos }), { ventas: 0, gastos: 0 }) : por.get(mes);
+    return { mes, anio: anio || null, ventas: m.ventas, num_pedidos: delMes.length, gastos: m.gastos, queda: m.ventas - m.gastos, por_verificar_valor: porVerificar, sin_clasificar_valor: sinClasificar, por_canal: porCanal, por_categoria: porCategoria, meses };
   },
 
   async "push-clave"(c) { return { clave: (await clavesVapid(c.pushStore)).publica }; },

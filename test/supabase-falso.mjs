@@ -29,11 +29,11 @@ const UNICOS = {
 // null = todas. pruebas/sql-app.mjs comprueba contra Postgres que coincide con el SQL.
 export const UPDATE_OK = {
   suscriptores: null, codigos_descuento: null, clientes: null, app_codigos: null,
-  pedidos: ["estado", "estado_pago", "canal", "medio_pago", "metodo_pago", "transportadora", "guia", "comprobante_en", "pagado_en", "despachado_en", "entregado_en", "aviso_pagado_en", "aviso_despacho", "cambio_id", "cliente_nombre", "cliente_email", "cliente_telefono", "direccion", "ciudad", "notas", "fecha_pedido", "subtotal", "descuento", "descuento_pct", "total", "items_lote"],
+  pedidos: ["quitado_en", "estado", "estado_pago", "canal", "medio_pago", "metodo_pago", "transportadora", "guia", "comprobante_en", "pagado_en", "despachado_en", "entregado_en", "aviso_pagado_en", "aviso_despacho", "cambio_id", "cliente_nombre", "cliente_email", "cliente_telefono", "direccion", "ciudad", "notas", "fecha_pedido", "subtotal", "descuento", "descuento_pct", "total", "items_lote"],
   pedidos_items: [], gastos: ["borrado_en"]
 };
 const sinPermiso = (t, campos) => UPDATE_OK[t] && campos.some((c) => !UPDATE_OK[t].includes(c));
-const PEDIDO_NUEVO = { canal: null, medio_pago: null, estado: null, descuento_pct: null, transportadora: null, guia: null, comprobante_en: null, pagado_en: null, despachado_en: null, entregado_en: null, aviso_pagado_en: null, aviso_despacho: null, revisar: null, idem: null, cambio_id: null, items_lote: null, notas: null, payload_raw: null, codigo_descuento: null };
+const PEDIDO_NUEVO = { quitado_en: null, canal: null, medio_pago: null, estado: null, descuento_pct: null, transportadora: null, guia: null, comprobante_en: null, pagado_en: null, despachado_en: null, entregado_en: null, aviso_pagado_en: null, aviso_despacho: null, revisar: null, idem: null, cambio_id: null, items_lote: null, notas: null, payload_raw: null, codigo_descuento: null };
 function disparador(f) {
   const ahora = new Date().toISOString(), forma = f.payload_raw && f.payload_raw.formaPago;
   if (!f.estado) f.estado = f.estado_pago === "APPROVED" ? "pagado" : "por_verificar";
