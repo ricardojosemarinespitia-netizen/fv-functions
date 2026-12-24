@@ -195,7 +195,8 @@ export async function procesarTransferencia(req, deps) {
   const bytes = /^[A-Za-z0-9+/]+={0,2}$/.test(b64) ? Buffer.from(b64, "base64") : Buffer.alloc(0);
   if (bytes.length > MAX_ARCHIVO) return resp(413, { ok: false, error: "archivo-muy-grande" });
   const ext = extension(bytes);
-  if (!ext) return resp(400, { ok: false, error: "archivo-no-valido" });
+  // El comprobante es opcional; si mandan algo, tiene que ser una imagen o un PDF.
+  if (b64 && !ext) return resp(400, { ok: false, error: "archivo-no-valido" });
   if (!(await dentroDelLimite("transferencia", req.ip, v.datos.email, { store: deps.rlStore, ahora: deps.ahora }))) return resp(429, { ok: false, error: "demasiados-envios" });
 
   const ref = v.datos.ref;
@@ -219,7 +220,7 @@ export async function procesarTransferencia(req, deps) {
   if (deps.db) {
     try {
       const rg = await registrarEnSupabase(ref, pedido, null, { db: deps.db, origen: "whatsapp", estado: "PENDIENTE", fetchFn: deps.dbFetch });
-      const c = rg.ok && await sbFetch(deps.db, `${T_PEDIDOS}?referencia=eq.${filtro(ref)}`, { method: "PATCH", prefer: "return=minimal", body: { comprobante_en: new Date(deps.ahora || Date.now()).toISOString() }, fetchFn: deps.dbFetch });
+      const c = rg.ok && !ext ? { ok: true } : rg.ok && await sbFetch(deps.db, `${T_PEDIDOS}?referencia=eq.${filtro(ref)}`, { method: "PATCH", prefer: "return=minimal", body: { comprobante_en: new Date(deps.ahora || Date.now()).toISOString() }, fetchFn: deps.dbFetch });
       if (!c || !c.ok) console.error("transferencia: la app no verá el comprobante de", ref, (c && c.status) || rg.motivo);
     } catch (e) { console.error("transferencia: registro no bloqueante", ref, e && e.message); }
   }
@@ -228,7 +229,7 @@ export async function procesarTransferencia(req, deps) {
   const e = await enviarCorreos("transferencia", pedido, {
     env, fetchFn: deps.fetchFn, now: deps.now,
     urlAprobar: `${base}/.netlify/functions/transferencia?ref=${encodeURIComponent(ref)}&t=${llave}`,
-    comprobante: { filename: `comprobante-${ref}.${ext}`, content: b64 },
+    comprobante: ext ? { filename: `comprobante-${ref}.${ext}`, content: b64 } : null,
     // Otro archivo = otro correo; el mismo archivo repetido no molesta a Felipe dos veces.
     clave: `transf-${ref}-${crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16)}`
   });

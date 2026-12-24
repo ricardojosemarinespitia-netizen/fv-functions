@@ -165,7 +165,7 @@ export async function correr(base) {
     await codigo10(); const w = pedidoWeb(); await procesarVenta({ metodo: "POST", origen: O, ip: "3", cuerpo: JSON.stringify({ action: "registrar", ref: REF, pedido: w }) }, d);
     await comprobante(); const p = (await llamar("pedidos")).pedidos; assert.equal(p.length, 1); assert.deepEqual([p[0].estado, p[0].comprobante, p[0].items.length], ["por_verificar", true, 1]);
     assert.deepEqual(e.avisos.map((a) => a[0]), ["nuevo", "por-aprobar"]);
-    assert.match(e.correos[0].attachments[0].path, /cab-revisar\.jpg/); assert.ok(!e.correos[0].html.includes("cab-venta-"));
+    assert.match(e.correos[0].attachments[0].path, /cab-revisar-/); assert.ok(!e.correos[0].html.includes("cab-venta-"));
   });
   for (const [n, orden] of [["primero la app", "app"], ["primero el correo", "correo"], ["los dos a la vez", "ambos"]]) {
     await prueba(`aprobar, ${n}: un solo correo al cliente y el código gastado una vez`, async () => {

@@ -46,6 +46,12 @@ await prueba("recorrido completo: abrir no aprueba, el botón sí, y una sola ve
   assert.match((await aprobar(d, t)).body, /ya está aprobada/); assert.equal(d.fetchFn.l.length, 2);
   assert.equal(JSON.parse((await mandar(d)).body).estado, "aprobada"); assert.equal(d.fetchFn.l.length, 2);
 });
+await prueba("sin comprobante también avisa a Felipe, con la foto de la pieza y sin adjunto", async () => {
+  const d = nuevo(); assert.equal((await mandar(d, pedido(), "")).status, 200);
+  const c = d.fetchFn.l[0].c; assert.match(c.html, /no lo adjunt/); assert.ok(!(c.attachments || []).some((x) => /^comprobante/.test(x.filename)));
+  assert.match(JSON.stringify(c), /cab-revisar-bandeja-folia-hoja-xl/);
+  assert.match((await aprobar(d, JSON.parse(d.store.m.get(REF)).llave)).body, /Venta aprobada/);
+});
 await prueba("llave falsa, vacía o de otro pedido no aprueba", async () => {
   const d = nuevo(); await mandar(d);
   for (const [t, r] of [["mala", REF], ["", REF], [undefined, REF], ["x", "FV-1788187888659-AAAAA"], ["x", "../x"]]) assert.equal((await aprobar(d, t, r)).status, 404);

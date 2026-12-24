@@ -441,9 +441,9 @@ function slugColor(t) {
 
 /** URL de la cabecera de compra/venta para la primera pieza del pedido. */
 export function urlCabecera(tipo, item) {
-  const id = item && typeof item.id === "string" ? item.id : "";
+  const id = item && typeof item.id === "string" ? item.id.replace("portavasos-prueba", "portavasos-cuadrados") : ""; // la pieza de prueba usa la foto de la real
   const colores = Object.prototype.hasOwnProperty.call(CABECERAS, id) ? CABECERAS[id] : null;
-  if (!colores) return `${CORREOS_IMG}cab-${tipo}-generico.jpg${V_IMG}`;
+  if (!colores) return `${CORREOS_IMG}cab-${tipo}${tipo === "revisar" ? "" : "-generico"}.jpg${V_IMG}`;
   const s = slugColor(item.color);
   const clave = s && colores.includes(s) ? `${id}-${s}` : id;
   return `${CORREOS_IMG}cab-${tipo}-${clave}.jpg${V_IMG}`;
@@ -500,7 +500,7 @@ function correoPedidoCliente(p, opts) {
   const nombre = esc(primerNombre(p.fullName));
   const crema = (t) => `<b style="color:${C.crema};">${t}</b>`;
   const intro = porPagar
-    ? `Tu pieza qued&oacute; reservada. Transfiere ${crema(fmt(p.total))} a la llave Bre-B ${crema(LLAVE_BREB)} desde la app de tu banco y adjunta el comprobante en la p&aacute;gina. Apenas vea el pago, te confirmo la compra.`
+    ? `Tu pieza qued&oacute; reservada. Transfiere ${crema(fmt(p.total))} a la llave Bre-B ${crema(LLAVE_BREB)} desde la app de tu banco y toca &laquo;Ya transfer&iacute;&raquo; en la p&aacute;gina. Apenas vea el pago, te confirmo la compra.`
     : aprobado
     ? `Tu pago lleg&oacute; y tu compra qued&oacute; aprobada. Tu pieza entra al taller y estar&aacute; lista en aproximadamente ${crema("8 d&iacute;as h&aacute;biles")}. La preparo con mucho cari&ntilde;o para ti.`
     : d.esWhatsApp
@@ -519,7 +519,7 @@ function correoPedidoCliente(p, opts) {
   const texto =
     `Hola ${p.fullName},\n\n` +
     (porPagar
-      ? `Tu pieza quedó reservada. Transfiere ${fmt(p.total)} a la llave Bre-B ${LLAVE_BREB} desde la app de tu banco y adjunta el comprobante en la página. Apenas Felipe vea el pago, te confirmamos la compra.\n\n`
+      ? `Tu pieza quedó reservada. Transfiere ${fmt(p.total)} a la llave Bre-B ${LLAVE_BREB} desde la app de tu banco y toca «Ya transferí» en la página. Apenas Felipe vea el pago, te confirmamos la compra.\n\n`
       : aprobado
       ? "Tu pago llegó y tu compra quedó aprobada. Tu pieza entra al taller y estará lista en aproximadamente 8 días hábiles.\n\n"
       : d.esWhatsApp
@@ -716,7 +716,7 @@ function correoTransferenciaFelipe(p, opts) {
   const tel = String(p.phone || "").replace(/\D/g, "").replace(/^57(?=3\d{9}$)/, "");
   const html = disenar({
     // Cabecera propia: las cab-venta-* llevan escrito «¡Felicitaciones, nueva venta!» y aquí todavía no hay venta.
-    asunto, cab: CORREOS_IMG + "cab-revisar.jpg" + V_IMG, alt: "Hay un pago por revisar",
+    asunto, cab: urlCabecera("revisar", p.cart[0]), alt: `Hay un pago por revisar: ${p.cart[0].name}`,
     eyebrow: "PAGO POR VERIFICAR", saludo: "Felipe, revisa tu cuenta",
     intro: `<b style="color:${C.crema};">${esc(p.fullName)}</b> dice que te transfiri&oacute; <b style="color:${C.crema};">${fmt(p.total)}</b> a tu llave ${LLAVE_BREB}. Abre la app de tu banco y confirma que el dinero lleg&oacute;. Si ya est&aacute;, aprueba la venta y le avisamos a ${nombre}.`,
     piezas: p.cart.map(tarjetaPieza).join(""),
@@ -727,7 +727,7 @@ function correoTransferenciaFelipe(p, opts) {
       ["C&eacute;dula / NIT", esc(p.docId) || "&mdash;"],
       ["Tel&eacute;fono", esc(p.phone) || "&mdash;"],
       ["Entrega", esc(d.entrega) || "&mdash;"],
-      ["Comprobante", "Va adjunto en este correo"]
+      ["Comprobante", opts.comprobante ? "Va adjunto en este correo" : "El cliente no lo adjunt&oacute;"]
     ]),
     botones: [["APROBAR VENTA", esc(opts.urlAprobar)], /^3\d{9}$/.test(tel) ? ["ESCRIBIRLE AL CLIENTE", "https://wa.me/57" + tel] : ["ESCRIBIRLE AL CLIENTE", "mailto:" + esc(p.email)]],
     firma: false,
