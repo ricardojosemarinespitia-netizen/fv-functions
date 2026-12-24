@@ -168,7 +168,7 @@ const ACCIONES = {
     const fila = {
       idem, items_lote: idem, referencia: `FV-${c.ahora}-A${crypto.randomBytes(4).toString("hex").toUpperCase()}`, origen: "app",
       fecha_pedido: D.mediodia(D.fecha(b.fecha)), cliente_nombre: D.texto(b.cliente, 100, "el nombre del cliente", { obligatorio: true }),
-      cliente_telefono: D.texto(b.celular, 30, "el celular"), cliente_email: D.correo(b.correo), direccion: D.texto(b.direccion, 200, "la dirección"), ciudad: D.texto(b.ciudad, 80, "la ciudad"),
+      cliente_telefono: D.texto(b.celular, 30, "el celular"), cliente_email: D.correo(b.correo), cliente_documento: D.documento(b.documento), direccion: D.texto(b.direccion, 200, "la dirección"), ciudad: D.texto(b.ciudad, 80, "la ciudad"),
       canal: D.uno(b.canal, D.CANALES, "por dónde vendiste"), medio_pago: D.uno(b.medio_pago, D.MEDIOS, "el medio de pago"), metodo_pago: b.medio_pago,
       notas: D.texto(b.notas, 600, "las notas", { multi: true }), estado, estado_pago: D.VENDIDOS.includes(estado) ? "APPROVED" : "PENDIENTE",
       ...D.tiempos({}, estado, ahora), ...D.cuentas(items, pct), descuento_pct: pct, envio: 0,
@@ -243,7 +243,7 @@ const ACCIONES = {
       if (f.estado !== desde || (desde === "despachado" && f.guia)) throw await cambio409(f);
       if (f.transportadora === D.EN_PERSONA) throw new D.Falta("Este pedido se entrega en persona. Cámbialo primero en «Editar».");
     }
-    const completo = repetida || desde === "despachado" ? [] : [[String(f.cliente_telefono || "").replace(/\D/g, "").length >= 7, "celular"], [f.ciudad, "ciudad"], [f.direccion, "dirección"]];
+    const completo = repetida || desde === "despachado" ? [] : [[String(f.cliente_telefono || "").replace(/\D/g, "").length >= 7, "celular"], [f.cliente_documento, "cédula"], [f.ciudad, "ciudad"], [f.direccion, "dirección"]];
     const falta = [[f.cliente_email, "correo"], ...completo].filter((x) => !x[0]).map((x) => x[1]);
     if (falta.length) throw falla(400, "faltan-datos", `Para enviarlo falta: ${falta.join(", ")}.`);
     if (!(await dentroDelLimite("appGuia", c.ip, id, { store: c.rlStore, ahora: c.ahora }))) throw falla(429, "muchos-intentos", "Muchos envíos seguidos. Espera una hora.");
@@ -267,6 +267,7 @@ const ACCIONES = {
     if (hay("cliente")) cambios.cliente_nombre = D.texto(b.cliente, 100, "el nombre del cliente", { obligatorio: true });
     if (hay("celular")) cambios.cliente_telefono = D.texto(b.celular, 30, "el celular");
     if (hay("correo")) cambios.cliente_email = D.correo(b.correo);
+    if (hay("documento")) cambios.cliente_documento = D.documento(b.documento);
     if (hay("direccion")) cambios.direccion = D.texto(b.direccion, 200, "la dirección");
     if (hay("ciudad")) {
       cambios.ciudad = D.texto(b.ciudad, 80, "la ciudad");

@@ -7,7 +7,7 @@ import { _reiniciarLimites, LIMITES } from "../netlify/functions/lib/correos.js"
 globalThis.fetch = async (u) => { throw new Error("RED BLOQUEADA: " + u); };
 const O = "https://felipevergel.com", env = { SUPABASE_SERVICE_KEY: "clave-larga-de-prueba" }, SB = crearBaseFalsa();
 const deps = { env, db: SB.cfg, dbFetch: SB.fetch };
-const BUENOS = { nombre: "Laura Prueba", celular: "300 123 4567", correo: "Laura@Example.com", direccion: "Calle 1 # 2-3, apto 4", ciudad: "Cali, Valle del Cauca" };
+const BUENOS = { nombre: "Laura Prueba", documento: "1.098.765.432", celular: "300 123 4567", correo: "Laura@Example.com", direccion: "Calle 1 # 2-3, apto 4", ciudad: "Cali, Valle del Cauca" };
 const pedido = (x = {}) => {
   const id = crypto.randomUUID();
   SB.db.pedidos.push({ id, referencia: "FV-1-" + id.slice(0, 5), items_lote: null, estado: "pagado", cliente_nombre: "Laura Secreta", cliente_telefono: null, cliente_email: null, direccion: null, ciudad: null, total: 987654, notas: "nota privada", ...x });
@@ -40,16 +40,16 @@ await prueba("al guardar sale la confirmación, y su botón abre el formulario c
   const id = pedido(), r = await pedir(con(id, "enviar", BUENOS), { d }); assert.deepEqual([r.s, r.correo, mandados.length], [200, true, 1]);
   const m = mandados[0]; assert.deepEqual(m.to, ["laura@example.com"]); for (const x of ["300 123 4567", "Calle 1 # 2-3, apto 4", "Cali, Valle del Cauca", "Lámpara Caribe", "EDITAR MIS DATOS"]) assert.ok(m.html.includes(x), x);
   const clave = m.html.match(new RegExp("/envio/#" + id + "\\.[\\w-]{43}\\.([\\w-]{43})"))[1];
-  assert.deepEqual((await pedir(con(id, "consultar", { clave }), { d })).datos, { nombre: "Laura Prueba", celular: "300 123 4567", correo: "laura@example.com", ciudad: BUENOS.ciudad, direccion: BUENOS.direccion });
+  assert.deepEqual((await pedir(con(id, "consultar", { clave }), { d })).datos, { nombre: "Laura Prueba", documento: "1.098.765.432", celular: "300 123 4567", correo: "laura@example.com", ciudad: BUENOS.ciudad, direccion: BUENOS.direccion });
   for (const mala of ["x", clave.slice(1) + "A", firmaEnvio(id, env)]) assert.equal((await pedir(con(id, "consultar", { clave: mala }), { d })).datos, undefined);
   assert.equal((await pedir(con(pedido({ cliente_email: "otra@example.com", cliente_telefono: "300", direccion: "x", ciudad: "y" }), "consultar", { clave }), { d })).datos, undefined);
   await pedir(con(id, "enviar", { ...BUENOS, correo: "nueva@example.com" }), { d }); assert.equal((await pedir(con(id, "consultar", { clave }), { d })).datos, undefined, "la clave vieja muere al cambiar el correo");
   cae = true; const f = await pedir(con(id, "enviar", BUENOS), { d }); assert.deepEqual([f.s, f.ok, f.correo], [200, true, false], "sin correo, los datos igual quedan");
 });
 await prueba("consultar nunca devuelve los datos guardados ni el valor", async () => {
-  const id = pedido({ cliente_telefono: "3009998877", cliente_email: "secreto@example.com", direccion: "Carrera Secreta", ciudad: "Pasto, Nariño" });
+  const id = pedido({ cliente_telefono: "3009998877", cliente_documento: "55667788", cliente_email: "secreto@example.com", direccion: "Carrera Secreta", ciudad: "Pasto, Nariño" });
   const r = await pedir(con(id, "consultar")); assert.equal(r.completo, true); assert.deepEqual(JSON.parse(r.texto), { ok: true, nombre: "Laura", piezas: r.piezas, completo: true });
-  assert.ok(!/300999|secret|Pasto|987654|privada/i.test(r.texto)); assert.ok(!/300999|secret/i.test((await pedir(con(id, "enviar", BUENOS))).texto));
+  assert.ok(!/300999|556677|secret|Pasto|987654|privada/i.test(r.texto)); assert.ok(!/300999|secret/i.test((await pedir(con(id, "enviar", BUENOS))).texto));
   assert.equal((await pedir(con(pedido({ cliente_nombre: "ana@example.com" }), "consultar"))).nombre, "", "un correo escrito como nombre no sale");
 });
 await prueba("firma falsa, de otro pedido o sin clave: no llega a la base", async () => {
@@ -67,7 +67,7 @@ await prueba("solo mientras no haya salido, aunque lo despachen en ese instante"
 });
 await prueba("datos malos: 400 con mensaje y nada cambia", async () => {
   const id = pedido(); let n = 0;
-  for (const x of [{ nombre: " " }, { celular: "" }, { celular: "12345" }, { celular: "llámame 3001234567" }, { celular: "1".repeat(16) }, { correo: "" }, { correo: "  " }, { correo: "no-es" }, { direccion: "" }, { direccion: "a".repeat(201) }, { ciudad: "" }, { ciudad: "Cali" }, { ciudad: "a".repeat(50) + ", " + "b".repeat(50) }, { nombre: { a: 1 } }]) {
+  for (const x of [{ nombre: " " }, { documento: "" }, { documento: "123" }, { documento: "<b>12345</b>" }, { celular: "" }, { celular: "12345" }, { celular: "llámame 3001234567" }, { celular: "1".repeat(16) }, { correo: "" }, { correo: "  " }, { correo: "no-es" }, { direccion: "" }, { direccion: "a".repeat(201) }, { ciudad: "" }, { ciudad: "Cali" }, { ciudad: "a".repeat(50) + ", " + "b".repeat(50) }, { nombre: { a: 1 } }]) {
     if (++n % 9 === 0) _reiniciarLimites();
     const r = await pedir(con(id, "enviar", { ...BUENOS, ...x })); assert.equal(r.s, 400, JSON.stringify(x)); assert.ok(r.mensaje);
   }

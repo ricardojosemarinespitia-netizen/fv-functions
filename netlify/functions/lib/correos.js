@@ -807,6 +807,8 @@ function correoAlertaPago(d) {
 }
 
 /** El cliente llenó sus datos de entrega con el enlace: se le confirma con lo que quedó guardado. */
+/** En el correo solo va el final: alcanza para revisarla y no queda completa en un buzón. */
+const finalDe = (t) => "Termina en " + String(t || "").replace(/[^A-Za-z0-9]/g, "").slice(-4);
 function correoDatosEnvioCliente(d) {
   const nombre = esc(primerNombre(d.nombre));
   const varias = d.cart.length > 1 || d.cart.some((i) => i.qty > 1);
@@ -819,6 +821,7 @@ function correoDatosEnvioCliente(d) {
     piezas: d.cart.map(tarjetaPieza).join(""),
     filas: filas2([
       ["Recibe", esc(d.nombre)],
+      ["C&eacute;dula", esc(finalDe(d.documento))],
       ["Celular", esc(d.celular)],
       ["Ciudad", esc(d.ciudad)],
       ["Direcci&oacute;n", esc(d.direccion)],
@@ -828,7 +831,7 @@ function correoDatosEnvioCliente(d) {
     botones: [["EDITAR MIS DATOS", esc(d.urlEditar)], ["H&Aacute;BLAME POR WHATSAPP", "https://wa.me/573116214726"]],
     pie: "El bot&oacute;n para editar es solo tuyo: no lo compartas.", pieEnlaces: false
   });
-  const text = `Hola ${d.nombre},\n\nTus datos de entrega quedaron guardados.\n\nRecibe: ${d.nombre}\nCelular: ${d.celular}\nCiudad: ${d.ciudad}\nDirección: ${d.direccion}\nCorreo: ${d.email}\n\n${lineasTexto(d.cart)}\n\nSi algo está mal, cámbialo aquí: ${d.urlEditar}\n\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726\n`;
+  const text = `Hola ${d.nombre},\n\nTus datos de entrega quedaron guardados.\n\nRecibe: ${d.nombre}\nCédula: ${finalDe(d.documento)}\nCelular: ${d.celular}\nCiudad: ${d.ciudad}\nDirección: ${d.direccion}\nCorreo: ${d.email}\n\n${lineasTexto(d.cart)}\n\nSi algo está mal, cámbialo aquí: ${d.urlEditar}\n\nFelipe Vergel · Arte en Vidrio\nWhatsApp 311 621 4726\n`;
   return { rol: "cliente", to: d.email, subject: asunto, html, text };
 }
 

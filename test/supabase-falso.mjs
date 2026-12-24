@@ -29,7 +29,7 @@ const UNICOS = {
 // null = todas. pruebas/sql-app.mjs comprueba contra Postgres que coincide con el SQL.
 export const UPDATE_OK = {
   suscriptores: null, codigos_descuento: null, clientes: null, app_codigos: null,
-  pedidos: ["quitado_en", "estado", "estado_pago", "canal", "medio_pago", "metodo_pago", "transportadora", "guia", "comprobante_en", "pagado_en", "despachado_en", "entregado_en", "aviso_pagado_en", "aviso_despacho", "cambio_id", "cliente_nombre", "cliente_email", "cliente_telefono", "direccion", "ciudad", "notas", "fecha_pedido", "subtotal", "descuento", "descuento_pct", "total", "items_lote"],
+  pedidos: ["quitado_en", "estado", "estado_pago", "canal", "medio_pago", "metodo_pago", "transportadora", "guia", "comprobante_en", "pagado_en", "despachado_en", "entregado_en", "aviso_pagado_en", "aviso_despacho", "cambio_id", "cliente_nombre", "cliente_email", "cliente_telefono", "cliente_documento", "direccion", "ciudad", "notas", "fecha_pedido", "subtotal", "descuento", "descuento_pct", "total", "items_lote"],
   pedidos_items: [], gastos: ["borrado_en"]
 };
 const sinPermiso = (t, campos) => UPDATE_OK[t] && campos.some((c) => !UPDATE_OK[t].includes(c));

@@ -58,7 +58,7 @@ export async function correr(base) {
   const jpeg = (ancho = 1200, alto = 900, relleno = 900) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, alto >> 8, alto & 255, ancho >> 8, ancho & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 2]), Buffer.from(MARCA), Buffer.alloc(relleno, 7), Buffer.from([0xff, 0xd9])]).toString("base64");
   const LEIDO = { destinatario: "Cliente De Prueba", ciudad: "Cali", direccion: "Calle 5 # 38-25", fecha: "2026-12-23" };
   const guiaDe = (p, x = {}) => ({ id: p.id, desde: p.estado, transportadora: "Servientrega", guia: "2152601815", foto: jpeg(), leido: LEIDO, ...x });
-  const enTaller = (x = {}) => crear({ estado: "en_produccion", celular: "3001234567", ciudad: "Cali", direccion: "Calle 5", ...x });
+  const enTaller = (x = {}) => crear({ estado: "en_produccion", celular: "3001234567", documento: "1098765432", ciudad: "Cali", direccion: "Calle 5", ...x });
   const alC = () => e.correos.filter((c) => c.to[0] === "cliente@example.com");
 
   await prueba("guía: despacha, manda la foto con los datos y no la guarda en ninguna parte", async (gritos) => {
@@ -84,7 +84,7 @@ export async function correr(base) {
     const r = await llamar("pedido-guia", guiaDe(d.pedido, { transportadora: "Envía", guia: "014165797543" })); assert.deepEqual([r.s, r.correo, r.pedido.guia, r.pedido.despachado_en], [200, "enviado", "014165797543", d.pedido.despachado_en]);
     const n = alC().length;
     for (const x of [guiaDe(r.pedido), guiaDe(p)]) { const m = await llamar("pedido-guia", x); assert.deepEqual([m.s, m.error, m.pedido.guia], [409, "ya-cambio", "014165797543"]); }
-    const q = await crear({ estado: "pagado", celular: "3001234567", ciudad: "Cali", direccion: "Calle 5" }); assert.equal((await llamar("pedido-guia", guiaDe(q, { desde: "en_produccion" }))).s, 409); assert.equal((await llamar("pedido-guia", guiaDe(q))).s, 400); assert.equal(alC().length, n);
+    const q = await crear({ estado: "pagado", celular: "3001234567", documento: "1098765432", ciudad: "Cali", direccion: "Calle 5" }); assert.equal((await llamar("pedido-guia", guiaDe(q, { desde: "en_produccion" }))).s, 409); assert.equal((await llamar("pedido-guia", guiaDe(q))).s, 400); assert.equal(alC().length, n);
   });
   await prueba("guía: sin datos de envío, en persona o con una foto o un número que no sirven, no cambia nada", async () => {
     const f = await enTaller({ ciudad: "", direccion: "" }).catch(() => null), p = await enTaller();
@@ -326,7 +326,7 @@ export async function correr(base) {
     const { enlace } = await llamar("pedido-enlace", { id: p.id }), [id, firma] = new URL(enlace).hash.slice(1).split("."); assert.ok(enlace.startsWith("https://felipevergel.com/envio/#" + p.id + "."));
     const cliente = (x) => procesarDatosEnvio({ metodo: "POST", origen: O, ip: "5.5.5.5", cuerpo: JSON.stringify({ id, firma, ...x }) }, { env: e.env, db: base.cfg, dbFetch: base.fetch });
     const c = JSON.parse((await cliente({ accion: "consultar" })).body); assert.deepEqual([c.nombre, c.completo, c.piezas.length], ["Cliente", false, 1]);
-    assert.equal((await cliente({ accion: "enviar", nombre: "Laura Prueba", celular: "3001234567", correo: "laura@example.com", direccion: "Calle 1", ciudad: "Cali, Valle del Cauca" })).status, 200);
+    assert.equal((await cliente({ accion: "enviar", nombre: "Laura Prueba", documento: "1098765432", celular: "3001234567", correo: "laura@example.com", direccion: "Calle 1", ciudad: "Cali, Valle del Cauca" })).status, 200);
     const v = (await llamar("pedidos", null, { params: { q: p.referencia } })).pedidos[0]; assert.deepEqual([v.cliente, v.celular, v.correo, v.direccion, v.ciudad, v.total, v.estado], ["Laura Prueba", "3001234567", "laura@example.com", "Calle 1", "Cali, Valle del Cauca", p.total, p.estado]);
     await llamar("pedido-estado", { id: p.id, estado: "despachado", desde: "por_verificar" }); const x = await llamar("pedido-enlace", { id: p.id }); assert.deepEqual([x.s, x.pedido.estado], [409, "despachado"]); assert.equal((await cliente({ accion: "consultar" })).status, 409);
   });

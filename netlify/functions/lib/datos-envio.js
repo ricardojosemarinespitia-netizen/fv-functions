@@ -12,7 +12,7 @@
 //       No devuelve los datos guardados: ese enlace se puede reenviar. Solo los
 //       devuelve si viene además la `clave` del botón «Editar mis datos», que va
 //       únicamente en el correo de confirmación y muere si cambia el correo.
-//  POST {accion:"enviar", id, firma, nombre, celular, correo, direccion, ciudad}
+//  POST {accion:"enviar", id, firma, nombre, documento, celular, correo, direccion, ciudad}
 //       Solo mientras el pedido no haya salido. Al guardar se manda la confirmación.
 // ============================================================
 import crypto from "node:crypto";
@@ -42,17 +42,17 @@ export function claveEditar(id, correo, env) {
 
 const digitos = (t) => String(t || "").replace(/\D/g, "").length;
 const primerNombre = (t) => ((String(t || "").trim().split(/\s+/)[0] || "").match(/^[\p{L}'-]{1,20}$/u) || [""])[0];
-const completo = (f) => !!(digitos(f.cliente_telefono) >= 7 && f.cliente_email && f.direccion && f.ciudad);
+const completo = (f) => !!(digitos(f.cliente_telefono) >= 7 && f.cliente_email && f.cliente_documento && f.direccion && f.ciudad);
 
 function datosDelCliente(j) {
   const exigir = (ok, mensaje) => { if (!ok) throw new D.Falta(mensaje); };
   const o = { obligatorio: true };
-  const nombre = D.texto(j.nombre, 100, "tu nombre", o), celular = D.texto(j.celular, 30, "tu celular", o);
+  const nombre = D.texto(j.nombre, 100, "tu nombre", o), documento = D.documento(j.documento, "tu cédula", o), celular = D.texto(j.celular, 30, "tu celular", o);
   exigir(digitos(celular) >= 7 && digitos(celular) <= 15 && /^[\d\s()+.-]+$/.test(celular), "Revisa tu celular: parece incompleto.");
   exigir(D.texto(j.correo, 120, "tu correo", o), "Falta tu correo.");
   const correo = D.correo(j.correo), ciudad = D.texto(j.ciudad, 80, "tu ciudad", o);
   exigir(/^[^,]+, [^,]+$/.test(ciudad), "Elige tu departamento y tu municipio.");
-  return { cliente_nombre: nombre, cliente_telefono: celular, cliente_email: correo, direccion: D.texto(j.direccion, 200, "tu dirección", o), ciudad };
+  return { cliente_nombre: nombre, cliente_documento: documento, cliente_telefono: celular, cliente_email: correo, direccion: D.texto(j.direccion, 200, "tu dirección", o), ciudad };
 }
 
 /**
@@ -80,7 +80,7 @@ export async function procesarDatosEnvio(req, deps) {
   if (!(await dentroDelLimite("datosEnvio", req.ip, id, { store: deps.rlStore, ahora: deps.ahora }))) return falla(429, "muchos-intentos", "Muchos intentos seguidos. Espera una hora y vuelve a abrir el enlace.");
 
   try {
-    const r = await sbFetch(deps.db, `${P}?id=eq.${id}&select=id,referencia,estado,cliente_nombre,cliente_telefono,cliente_email,direccion,ciudad,items_lote`, { fetchFn: deps.dbFetch });
+    const r = await sbFetch(deps.db, `${P}?id=eq.${id}&select=id,referencia,estado,cliente_nombre,cliente_telefono,cliente_email,cliente_documento,direccion,ciudad,items_lote`, { fetchFn: deps.dbFetch });
     if (!r.ok || !Array.isArray(r.datos)) throw new Error("base " + r.status);
     const f = r.datos[0], cerrado = () => falla(409, "pedido-cerrado", "Este pedido ya no recibe cambios. Si algo está mal, escríbenos.");
     if (!f) return noSirve();
@@ -89,7 +89,7 @@ export async function procesarDatosEnvio(req, deps) {
       const items = await leerItems(deps.db, [f], { fetchFn: deps.dbFetch });
       return resp(200, { ok: true, nombre: primerNombre(f.cliente_nombre), piezas: items.map((i) => ({ nombre: i.nombre, color: i.color || null, cantidad: i.cantidad })), completo: completo(f),
         ...(typeof j.clave === "string" && f.cliente_email && mismaLlave(j.clave, claveEditar(id, f.cliente_email, env))
-          ? { datos: { nombre: f.cliente_nombre, celular: f.cliente_telefono, correo: f.cliente_email, ciudad: f.ciudad, direccion: f.direccion } } : {}) });
+          ? { datos: { nombre: f.cliente_nombre, documento: f.cliente_documento, celular: f.cliente_telefono, correo: f.cliente_email, ciudad: f.ciudad, direccion: f.direccion } } : {}) });
     }
     const cambios = datosDelCliente(j);
     // El estado va en la condición: si Felipe lo despacha en ese instante, no se cambia nada.
@@ -102,7 +102,7 @@ export async function procesarDatosEnvio(req, deps) {
       if (env.RESEND_API_KEY || esDryRun(env)) {
         const items = await leerItems(deps.db, [f], { fetchFn: deps.dbFetch });
         const s = await enviarCorreos("datos-envio", {
-          ref: /^FV-/.test(f.referencia || "") ? f.referencia : "", nombre: cambios.cliente_nombre, celular: cambios.cliente_telefono, email: cambios.cliente_email, ciudad: cambios.ciudad, direccion: cambios.direccion,
+          ref: /^FV-/.test(f.referencia || "") ? f.referencia : "", nombre: cambios.cliente_nombre, documento: cambios.cliente_documento, celular: cambios.cliente_telefono, email: cambios.cliente_email, ciudad: cambios.ciudad, direccion: cambios.direccion,
           cart: items.map((i) => ({ id: i.producto_id, sku: i.sku, name: i.nombre, color: i.color, qty: i.cantidad, price: i.precio_unitario })),
           urlEditar: `${enlaceEnvio(id, env)}.${claveEditar(id, cambios.cliente_email, env)}`
         }, { env, fetchFn: deps.fetchFn });

@@ -128,11 +128,17 @@ export function tiempos(fila, estado, ahoraIso) {
   return t;
 }
 
-export const COLUMNAS = "id,referencia,fecha_pedido,creado_en,cliente_nombre,cliente_telefono,cliente_email,direccion,ciudad,departamento,canal,medio_pago,estado,subtotal,descuento,descuento_pct,envio,total,notas,transportadora,guia,pagado_en,despachado_en,entregado_en,origen,comprobante_en,items_lote,aviso_despacho,quitado_en";
+export const COLUMNAS = "id,referencia,fecha_pedido,creado_en,cliente_nombre,cliente_telefono,cliente_email,cliente_documento,direccion,ciudad,departamento,canal,medio_pago,estado,subtotal,descuento,descuento_pct,envio,total,notas,transportadora,guia,pagado_en,despachado_en,entregado_en,origen,comprobante_en,items_lote,aviso_despacho,quitado_en";
 
 const sinTildes = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 export const buscable = sinTildes;
 const ORIGEN = { app: "app", excel: "excel" };
+/** Cédula, NIT, cédula de extranjería o pasaporte: la pide la transportadora. */
+export function documento(v, campo = "la cédula", o = {}) {
+  const t = texto(v, 20, campo, o);
+  if (t && (!/^[A-Za-z0-9 .-]+$/.test(t) || t.replace(/[^A-Za-z0-9]/g, "").length < 5)) throw new Falta(`Revisa ${campo}: parece incompleta.`);
+  return t;
+}
 export const esWeb = (f) => !ORIGEN[f.origen];
 
 export function aItem(i) {
@@ -143,7 +149,7 @@ export function aItem(i) {
 export function aPedido(f, items) {
   return {
     id: f.id, referencia: f.referencia, fecha: diaCo(f.fecha_pedido), creado_en: f.creado_en || f.fecha_pedido, cliente: f.cliente_nombre || "Sin nombre",
-    celular: f.cliente_telefono || null, correo: f.cliente_email || null, direccion: f.direccion || null, ciudad: f.ciudad && f.departamento && !/,/.test(f.ciudad) && !/^bogot/i.test(f.ciudad) ? `${f.ciudad}, ${f.departamento}` : f.ciudad || null,
+    celular: f.cliente_telefono || null, correo: f.cliente_email || null, documento: f.cliente_documento || null, direccion: f.direccion || null, ciudad: f.ciudad && f.departamento && !/,/.test(f.ciudad) && !/^bogot/i.test(f.ciudad) ? `${f.ciudad}, ${f.departamento}` : f.ciudad || null,
     canal: f.canal, medio_pago: f.medio_pago, estado: f.estado, subtotal: f.subtotal, descuento: f.descuento, envio: f.envio, total: f.total,
     notas: f.notas || null, transportadora: f.transportadora || null, guia: f.guia || null,
     pagado_en: f.pagado_en || null, despachado_en: f.despachado_en || null, entregado_en: f.entregado_en || null,
