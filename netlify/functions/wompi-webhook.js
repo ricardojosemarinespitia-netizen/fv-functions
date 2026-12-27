@@ -30,7 +30,6 @@ import { enviarCorreos, limpiarPedido } from "./lib/correos.js";
 import { RE_FV20, RE_FV15, RE_FV10, marcarCodigoUsado } from "./lib/vip.js";
 import { configSupabase } from "./lib/supabase-rest.js";
 import { abrirLegado } from "./lib/vip-legado.js";
-import { enviarCompraMeta } from "./lib/meta-capi.js";
 import { avisarPush } from "./lib/app/push.js";
 
 // --- Configuración pública ---
@@ -232,9 +231,6 @@ export default async (req) => {
     await alertar("sin-datos", pedido);
     return new Response("Pedido incompleto: falta identidad del cliente", { status: 409 });
   }
-
-  // Compra hacia Meta (aunque el cliente no vuelva a la página).
-  await enviarCompraMeta(ref, pedido, tx);
 
   // 5) Armar datos
   const cart = pedido.cart || [];

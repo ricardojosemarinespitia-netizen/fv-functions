@@ -52,7 +52,7 @@ function datosDelCliente(j) {
   exigir(D.texto(j.correo, 120, "tu correo", o), "Falta tu correo.");
   const correo = D.correo(j.correo), ciudad = D.texto(j.ciudad, 80, "tu ciudad", o);
   exigir(/^[^,]+, [^,]+$/.test(ciudad), "Elige tu departamento y tu municipio.");
-  return { cliente_nombre: nombre, cliente_documento: documento, cliente_telefono: celular, cliente_email: correo, direccion: D.texto(j.direccion, 200, "tu dirección", o), ciudad };
+  return { cliente_nombre: nombre, cliente_documento: documento, cliente_telefono: celular, cliente_email: correo, direccion: D.texto(j.direccion, 200, "tu dirección", o), ciudad, meta_ok: j.meta === true };
 }
 
 /**

@@ -140,7 +140,9 @@ const CAMPOS_PEDIDO = [
   // Black Friday (informativos; el servidor los recalcula igual)
   "subtotalLista", "descuentoBF", "bfPct",
   // "transferencia" = paga por llave Bre-B (paymentMethod sigue siendo "whatsapp": no pasa por Wompi)
-  "formaPago"
+  "formaPago",
+  // Solo viene si el cliente autorizó medir su compra en Meta: {ua, fbp, fbc}
+  "meta"
 ];
 const CAMPOS_ITEM = ["id", "qty", "sku", "name", "color", "price", "precioLista"];
 const CAMPOS_CLUB = ["nombre", "email", "codigo", "via"];
@@ -245,7 +247,8 @@ export function validarPedido(datos) {
     total: numeroOpcional(datos, "total", err),
     subtotalLista: numeroOpcional(datos, "subtotalLista", err),
     descuentoBF: numeroOpcional(datos, "descuentoBF", err),
-    bfPct: numeroOpcional(datos, "bfPct", err)
+    bfPct: numeroOpcional(datos, "bfPct", err),
+    meta: datos.meta
   };
 
   if (err.length) return { ok: false, errores: err.slice(0, 8) };
@@ -297,6 +300,7 @@ export function limpiarPedido(p) {
     deliveryMethod: linea(p.deliveryMethod, 30),
     paymentMethod: linea(p.paymentMethod, 30),
     formaPago: p.formaPago === "transferencia" ? "transferencia" : "",
+    ...(esObjeto(p.meta) ? { meta: { ua: linea(p.meta.ua, 500), fbp: linea(p.meta.fbp, 100), fbc: linea(p.meta.fbc, 600) } } : {}),
     discountCode: linea(p.discountCode, 20),
     discountAmount: entero(p.discountAmount),
     subtotal: entero(p.subtotal),
