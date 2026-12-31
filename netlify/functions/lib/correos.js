@@ -427,7 +427,7 @@ function datosDerivados(p, opts) {
   const esWhatsApp = p.paymentMethod === "whatsapp" && !esTransf;
   return {
     esWhatsApp, esTransf,
-    metodoPago: esTransf ? (opts && opts.pagoAprobado ? "Transferencia (pago aprobado)" : "Transferencia con llave (por verificar)") : esWhatsApp ? "WhatsApp (pago por confirmar)" : "PSE / Wompi",
+    metodoPago: esTransf ? (opts && opts.pagoAprobado ? "Transferencia (pago aprobado)" : "Transferencia con llave (por verificar)") : esWhatsApp ? "WhatsApp (pago por confirmar)" : p.paymentMethod === "bold" ? "Bold (pago en línea)" : "PSE / Wompi",
     metodoEntrega: p.deliveryMethod === "bucaramanga" ? "Envío gratis · Zona metropolitana de Bucaramanga" : "Envío a domicilio",
     entrega: [p.address, p.city, p.department, p.zipCode ? "CP " + p.zipCode : ""].filter(Boolean).join(", "),
     fecha: fechaHoy(opts && opts.now)
@@ -792,19 +792,20 @@ function correoDespachadaCliente(p) {
   return { rol: "cliente", to: p.email, subject: asunto, html, text, adjuntos: p.fotoGuia && bloqueGuia ? [p.fotoGuia] : [] };
 }
 
-/** Un pago de Wompi que Felipe tiene que mirar a mano. */
+/** Un pago en línea que Felipe tiene que mirar a mano. */
 function correoAlertaPago(d) {
+  const P = d.pasarela === "bold" ? "Bold" : "Wompi";
   const T = {
-    "no-cuadra": ["No despaches todav&iacute;a", "Entr&oacute; un pago por Wompi, pero el valor no coincide con el del pedido.", "Revisa el pago en Wompi antes de preparar la pieza."],
-    "sin-datos": ["Entr&oacute; un pago sin datos", "Wompi aprob&oacute; un pago, pero no quedaron guardados los datos del cliente.", "Busca el pago en Wompi con el n&uacute;mero de pedido y escr&iacute;bele al cliente."],
-    "anulado": ["Se anul&oacute; un pago", "Wompi anul&oacute; un pago que ya estaba aprobado.", "Revisa este pedido antes de enviarlo."],
+    "no-cuadra": ["No despaches todav&iacute;a", `Entr&oacute; un pago por ${P}, pero el valor no coincide con el del pedido.`, `Revisa el pago en ${P} antes de preparar la pieza.`],
+    "sin-datos": ["Entr&oacute; un pago sin datos", `${P} aprob&oacute; un pago, pero no quedaron guardados los datos del cliente.`, `Busca el pago en ${P} con el n&uacute;mero de pedido y escr&iacute;bele al cliente.`],
+    "anulado": ["Se anul&oacute; un pago", `${P} anul&oacute; un pago que ya estaba aprobado.`, "Revisa este pedido antes de enviarlo."],
     "codigo-repetido": ["C&oacute;digo usado dos veces", "El c&oacute;digo de descuento de este pedido ya se hab&iacute;a usado en otra compra.", "El pago s&iacute; entr&oacute;. T&uacute; decides si respetas el descuento."]
   }[d.caso];
   const asunto = `Revisa este pago · ${d.ref}`;
   const html = disenar({
     asunto, cab: urlCabecera("revisar"), alt: "Revisa un pago", eyebrow: "PEDIDO " + esc(d.ref), saludo: T[0], intro: T[1],
     filas: filas2([["Pagado", fmt(d.pagado)], ["Valor del pedido", d.esperado ? fmt(d.esperado) : ""], ["Cliente", esc(d.nombre || "")], ["Celular", esc(d.celular || "")], ["C&oacute;digo", d.caso === "codigo-repetido" ? esc(d.codigo || "") : ""], ["Transacci&oacute;n", esc(d.tx || "")]]),
-    cierre: T[2], botones: [["ABRIR WOMPI", "https://comercios.wompi.co/"]], firma: false, pieEnlaces: false
+    cierre: T[2], botones: [P === "Bold" ? ["ABRIR BOLD", "https://panel.bold.co/"] : ["ABRIR WOMPI", "https://comercios.wompi.co/"]], firma: false, pieEnlaces: false
   });
   const plano = (x) => x.replace(/&([aeiou])acute;/g, (_, l) => ({ a: "á", e: "é", i: "í", o: "ó", u: "ú" }[l]));
   return { rol: "felipe", subject: asunto, html, text: `${plano(T[0])}\n\n${plano(T[1])}\n\nPedido: ${d.ref}\nPagado: ${fmt(d.pagado)}\n${d.esperado ? "Valor del pedido: " + fmt(d.esperado) + "\n" : ""}Transacción: ${d.tx || ""}\n\n${plano(T[2])}\n` };

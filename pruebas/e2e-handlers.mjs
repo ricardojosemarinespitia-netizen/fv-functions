@@ -69,7 +69,7 @@ try {
   // 1) Firma: Brisa x1 + Candelabro Arco x2, domicilio, con FV15 (no acumula en BF)
   const ref = "FV-1795000000000-ABCDE";
   const j = await (await sign(req("wompi-sign", { ref, items: [{ id: "lampara-caribe-brisa", qty: 1 }, { id: "candelabro-arco", qty: 2 }], deliveryMethod: "domicilio", discountCode: "FV15-ABC1234" }))).json();
-  assert.equal(j.resumen.subtotal, 454750); assert.equal(j.resumen.descuento, 0); assert.equal(j.amountInCents, 50022500);
+  assert.equal(j.resumen.subtotal, 454750); assert.equal(j.resumen.descuento, 0); assert.equal(j.amountInCents, 48475000);
 
   // 2) Guardado con el carrito del navegador (precios de lista viejos a propósito)
   const s = await save(req("save-pending", {
@@ -86,21 +86,66 @@ try {
 
   // 4) Webhook con evento firmado APPROVED -> correos "pago confirmado" con línea Black Friday
   resend.length = 0;
-  const data = { transaction: { id: "tx-1", status: "APPROVED", reference: ref, amount_in_cents: 50022500 } };
+  const data = { transaction: { id: "tx-1", status: "APPROVED", reference: ref, amount_in_cents: 48475000 } };
   const props = ["transaction.id", "transaction.status", "transaction.amount_in_cents"];
   const ts = 1795000000;
-  const checksum = crypto.createHash("sha256").update("tx-1APPROVED50022500" + ts + "eventos_de_prueba").digest("hex");
+  const checksum = crypto.createHash("sha256").update("tx-1APPROVED48475000" + ts + "eventos_de_prueba").digest("hex");
   const rh = await hook(new Request("https://x/.netlify/functions/wompi-webhook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: "transaction.updated", data, timestamp: ts, signature: { properties: props, checksum } }) }));
   assert.equal(rh.status, 200, await rh.clone().text());
   assert.equal(resend.length, 2);
   const felipe = resend.find((c) => c.cuerpo.to[0] === "avisos@felipevergel.com");
-  assert.equal(felipe.cuerpo.subject, `Nuevo pedido (pago confirmado) · ${ref} · $500.225`);
+  assert.equal(felipe.cuerpo.subject, `Nuevo pedido (pago confirmado) · ${ref} · $484.750`);
   assert.ok(felipe.cuerpo.html.includes("Black Friday 15 %") && felipe.cuerpo.html.includes("ahorro $80.250"));
   assert.equal(felipe.headers["Idempotency-Key"], `pedido-${ref}-felipe`);
   // segunda entrega del mismo evento: idempotente, no reenvía
   resend.length = 0;
   const rh2 = await hook(new Request("https://x/.netlify/functions/wompi-webhook", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: "transaction.updated", data, timestamp: ts, signature: { properties: props, checksum } }) }));
   assert.equal(rh2.status, 200); assert.equal(resend.length, 0);
+
+  // 4.5) Bold: firma en pesos, estado, aviso firmado, reintento, anulación y falsificaciones
+  {
+    const hookB = (await import("../netlify/functions/bold-webhook.js")).default, estadoB = (await import("../netlify/functions/bold-estado.js")).default;
+    const refB = "FV-1795000000060-BOLDA", cuerpoFirma = { ref: refB, pasarela: "bold", items: [{ id: "lampara-caribe-brisa", qty: 1 }], deliveryMethod: "bucaramanga" };
+    assert.equal((await sign(req("wompi-sign", cuerpoFirma))).status, 503, "sin llaves de Bold no firma");
+    assert.equal((await hookB(new Request("https://x/", { method: "POST", body: "{}" }))).status, 503, "sin llave no recibe avisos");
+    process.env.BOLD_IDENTITY_KEY = "identidad_prueba"; process.env.BOLD_SECRET_KEY = "secreta_prueba";
+    const b = await (await sign(req("wompi-sign", cuerpoFirma))).json(), total = b.resumen.total;
+    assert.equal(b.llave, "identidad_prueba"); assert.equal(JSON.stringify(b).includes("secreta_prueba"), false);
+    assert.equal(b.signature, crypto.createHash("sha256").update(refB + total + "COP" + "secreta_prueba").digest("hex"));
+    assert.equal((await save(req("save-pending", { ref: refB, fullName: "Beto Bold", email: "bold@example.com", phone: "3000000000", address: "Calle 1", city: "Girón", department: "Santander", deliveryMethod: "bucaramanga", paymentMethod: "pse", total: 1, _pasarela: "wompi", cart: [{ id: "lampara-caribe-brisa", qty: 1, name: "Brisa", color: "Azul", price: 1 }] }))).status, 200);
+    const evento = (type, x = {}) => JSON.stringify({ id: crypto.randomUUID(), type, subject: "CNP1", data: { payment_id: "CNP1", amount: { currency: "COP", total, tip: 0, taxes: [] }, metadata: { reference: refB }, payment_method: "PSE", ...x } });
+    const firmar = (c, k = "secreta_prueba") => crypto.createHmac("sha256", k).update(Buffer.from(c).toString("base64")).digest("hex");
+    const mandar = (c, f = firmar(c)) => hookB(new Request("https://x/", { method: "POST", headers: f ? { "x-bold-signature": f } : {}, body: c }));
+    const pedir = (r) => estadoB(new Request("https://x/?ref=" + r, { headers: { Origin: O } }));
+    // estado: pregunta a Bold con la llave pública; no registra nada
+    const red = globalThis.fetch; let visto = null, estado = "PENDING";
+    globalThis.fetch = async (u, i) => { if (!String(u).startsWith("https://payments.api.bold.co/")) return red(u, i); visto = [String(u), i.headers.Authorization]; return new Response(JSON.stringify({ payment_status: estado, reference_id: refB, total })); };
+    assert.deepEqual(await (await pedir(refB)).json(), { ok: true, estado: "PENDING" });
+    assert.deepEqual(visto, ["https://payments.api.bold.co/v2/payment-voucher/" + refB, "x-api-key identidad_prueba"]);
+    assert.equal((await pedir("otra")).status, 400); assert.equal((await pedir("FV-1795000000999-NADIE")).status, 404); assert.equal((await pedir(ref)).status, 404, "un pedido de Wompi no se consulta en Bold");
+    // falsificados
+    resend.length = 0; const ok = evento("SALE_APPROVED");
+    for (const f of ["", "abc", firmar(ok, ""), firmar(ok, "otra")]) assert.equal((await mandar(ok, f)).status, 401);
+    assert.equal((await mandar(ok.replace("Girón", "").replace("CNP1", "CNP2"), firmar(ok))).status, 401, "cuerpo alterado");
+    assert.equal((await mandar(evento("SALE_REJECTED"))).status, 200);
+    assert.equal((await mandar(evento("SALE_APPROVED", { metadata: { reference: null } }))).status, 200, "venta de datáfono: se ignora");
+    assert.equal(resend.length, 0); assert.equal(SB.db.pedidos.filter((p) => p.referencia === refB).length, 0);
+    // aprobado, y el mismo aviso otra vez
+    const r1 = await mandar(ok); assert.equal(r1.status, 200, await r1.clone().text());
+    const fila = SB.db.pedidos.filter((p) => p.referencia === refB); assert.equal(fila.length, 1);
+    assert.deepEqual([fila[0].total, fila[0].wompi_tx_id, fila[0].metodo_pago, fila[0].estado_pago, fila[0].origen], [total, "CNP1", "bold", "APPROVED", "webhook"]);
+    assert.equal(resend.length, 2); assert.ok(resend.some((c) => c.cuerpo.html.includes("Bold (pago en l")), "el correo dice Bold");
+    assert.equal((await mandar(ok)).status, 200); assert.equal(resend.length, 2); assert.equal(SB.db.pedidos.filter((p) => p.referencia === refB).length, 1);
+    estado = "PENDING"; assert.equal((await (await pedir(refB)).json()).estado, "APPROVED");
+    // anulado después
+    assert.equal((await mandar(evento("VOID_APPROVED"))).status, 200); assert.equal(resend.length, 3); assert.ok(resend[2].cuerpo.html.includes("ABRIR BOLD") && !resend[2].cuerpo.html.includes("Wompi"));
+    // pagan otro valor: no se registra y se avisa
+    const refC = "FV-1795000000061-BOLDC"; await sign(req("wompi-sign", { ...cuerpoFirma, ref: refC })); resend.length = 0;
+    const malo = evento("SALE_APPROVED", { metadata: { reference: refC }, amount: { currency: "COP", total: 1000 } });
+    assert.equal((await mandar(malo)).status, 200); assert.equal(resend.length, 1); assert.equal(SB.db.pedidos.filter((p) => p.referencia === refC).length, 0);
+    globalThis.fetch = red;
+    console.log("OK Bold: firma, estado, aviso, reintento, anulación, valor distinto y falsificaciones");
+  }
 
   // 5) WhatsApp (sin pedido guardado): montos recalculados con el catálogo
   resend.length = 0;
@@ -131,7 +176,7 @@ try {
   const refV1 = "FV-1795000000020-VIPUN";
   const s1 = await (await sign(req("wompi-sign", { ref: refV1, items: [{ id: "lampara-caribe-brisa", qty: 1 }], deliveryMethod: "domicilio", discountCode: COD }))).json();
   // 299.000 - 20 % = 239.200; envío 15 % (tramo hasta 310.000) = 35.880; total 275.080
-  assert.equal(s1.resumen.descuento, 59800); assert.equal(s1.resumen.tipoDescuento, "vip"); assert.equal(s1.resumen.codigo, COD); assert.equal(s1.amountInCents, 27508000);
+  assert.equal(s1.resumen.descuento, 59800); assert.equal(s1.resumen.tipoDescuento, "vip"); assert.equal(s1.resumen.codigo, COD); assert.equal(s1.amountInCents, 25920000);
   await save(req("save-pending", { ref: refV1, fullName: "Vera", email: "vera@example.com", deliveryMethod: "domicilio", paymentMethod: "pse", discountCode: COD, cart: [{ id: "lampara-caribe-brisa", qty: 1, price: 299000, name: "Lámpara Caribe Brisa", color: "Azul" }] }));
   assert.equal((await hook(firmarEvento("tx-v1", "DECLINED", refV1, s1.amountInCents))).status, 200);
   assert.equal(await ver(), "valido", "un pago rechazado no gasta el código");
@@ -199,9 +244,9 @@ try {
 
   // 9) Supabase quedó como fuente de verdad: pedidos aprobados, código usado, suscriptores
   const pedidosDb = SB.db.pedidos.map((p) => p.referencia).sort();
-  assert.deepEqual(pedidosDb, [ref, refV2, refC1].sort(), "solo los pagos APROBADOS quedan en pedidos");
+  assert.deepEqual(pedidosDb, [ref, refV2, refC1, "FV-1795000000060-BOLDA"].sort(), "solo los pagos APROBADOS quedan en pedidos");
   const pAna = SB.db.pedidos.find((p) => p.referencia === ref);
-  assert.equal(pAna.total, 500225); assert.equal(pAna.wompi_tx_id, "tx-1"); assert.equal(pAna.origen, "webhook");
+  assert.equal(pAna.total, 484750); assert.equal(pAna.wompi_tx_id, "tx-1"); assert.equal(pAna.origen, "webhook");
   assert.equal(SB.db.pedidos_items.filter((i) => i.pedido_id === pAna.id).length, 2);
   const cV = SB.db.codigos_descuento.find((c) => c.codigo === COD);
   assert.equal(cV.usado, true); assert.equal(cV.referencia_pedido, refV2);

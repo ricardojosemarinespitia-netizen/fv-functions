@@ -17,10 +17,17 @@ insert into pedidos (referencia, total, estado_pago, origen, payload_raw) values
 const antes = await q("select * from pedidos order by referencia");
 const sql = leerSql(SQL_APP);
 await pg.exec(sql); await pg.exec(sql); // dos veces: sin daño
+const SQL_BOLD = SQL_APP.replace("06_app_ventas", "11_bold");
+await pg.exec(leerSql(SQL_BOLD)); await pg.exec(leerSql(SQL_BOLD));
 const luego = await q("select * from pedidos order by referencia");
 antes.forEach((a, i) => { for (const k of Object.keys(a)) assert.deepEqual(luego[i][k], a[k], "cambió " + k); });
 assert.deepEqual(luego.map((p) => [p.estado, p.canal, p.medio_pago, !!p.aviso_pagado_en]), [["pagado", "web", "wompi", true], ["por_verificar", "web", "otro", false], ["por_verificar", "web", "llave", false]]);
 console.log("  ok  se corre dos veces, no cambia lo que ya había y clasifica los pedidos existentes");
+
+await pg.exec("begin; insert into pedidos (referencia, total, estado_pago, origen, metodo_pago) values ('FV-9-BOLD', 1, 'APPROVED', 'webhook', 'bold'), ('FV-9-WOMPI', 1, 'APPROVED', 'webhook', 'pse')");
+assert.deepEqual((await q("select medio_pago m from pedidos where referencia like 'FV-9-%' order by referencia")).map((x) => x.m), ["bold", "wompi"]);
+await assert.rejects(pg.exec("update pedidos set medio_pago = 'inventado' where referencia = 'FV-9-BOLD'")); await pg.exec("rollback");
+console.log("  ok  Bold queda como medio de pago; Wompi y transferencia siguen igual");
 
 const TABLAS = ["pedidos", "pedidos_items", "gastos", "app_codigos"];
 for (const t of TABLAS) {

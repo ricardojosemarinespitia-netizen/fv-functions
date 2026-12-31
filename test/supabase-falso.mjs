@@ -38,7 +38,7 @@ function disparador(f) {
   const ahora = new Date().toISOString(), forma = f.payload_raw && f.payload_raw.formaPago;
   if (!f.estado) f.estado = f.estado_pago === "APPROVED" ? "pagado" : "por_verificar";
   if (!f.canal) f.canal = ["app", "excel", "manual"].includes(f.origen) ? "otro" : "web";
-  if (!f.medio_pago) f.medio_pago = forma === "transferencia" ? "llave" : f.origen === "webhook" || ["wompi", "pse"].includes(String(f.metodo_pago || "").toLowerCase()) ? "wompi" : "otro";
+  if (!f.medio_pago) f.medio_pago = forma === "transferencia" ? "llave" : f.metodo_pago === "bold" ? "bold" : f.origen === "webhook" || ["wompi", "pse"].includes(String(f.metodo_pago || "").toLowerCase()) ? "wompi" : "otro";
   if (f.estado === "pagado" && !f.pagado_en && !["app", "excel"].includes(f.origen)) f.pagado_en = ahora;
   if (f.origen === "webhook" && f.estado === "pagado" && !f.aviso_pagado_en) f.aviso_pagado_en = ahora;
 }

@@ -14,6 +14,8 @@
 //  Variables de entorno requeridas en Netlify:
 //    WOMPI_INTEGRITY  -> Secreto de integridad de Wompi
 //                        (Comercio > Desarrolladores > Secreto de integridad)
+//    BOLD_IDENTITY_KEY y BOLD_SECRET_KEY -> llaves del Botón de pagos de Bold
+//                        (solo si el checkout pide {pasarela:"bold"})
 //
 //  Respuesta:
 //    200 {ok:true, reference, amountInCents, currency, signature, publicKey?, resumen}
@@ -84,16 +86,18 @@ export default async (req) => {
     return new Response(JSON.stringify({ ok: false, error: "metodo-no-permitido" }), { status: 405, headers: H });
   }
 
-  // Ley 3 · fallar cerrado: sin secreto no hay firma. Nunca una firma "vacia".
-  const INTEGRITY = process.env.WOMPI_INTEGRITY;
-  if (!INTEGRITY) {
-    console.error("wompi-sign: falta la variable de entorno WOMPI_INTEGRITY");
-    return new Response(JSON.stringify({ ok: false, error: "sin-secreto" }), { status: 503, headers: H });
-  }
-
   let body;
   try { body = await req.json(); } catch {
     return new Response(JSON.stringify({ ok: false, error: "json-invalido" }), { status: 400, headers: H });
+  }
+
+  // Ley 3 · fallar cerrado: sin secreto no hay firma. Nunca una firma "vacia".
+  const bold = !!(body && body.pasarela === "bold");
+  const secreto = bold ? process.env.BOLD_SECRET_KEY : process.env.WOMPI_INTEGRITY;
+  const llaveBold = bold ? process.env.BOLD_IDENTITY_KEY : "";
+  if (!secreto || (bold && !llaveBold)) {
+    console.error("wompi-sign: faltan variables de entorno para", bold ? "Bold" : "Wompi");
+    return new Response(JSON.stringify({ ok: false, error: "sin-secreto" }), { status: 503, headers: H });
   }
 
   const ref = String((body && body.ref) || "");
@@ -162,7 +166,7 @@ export default async (req) => {
   const amountInCents = r.total * 100;
   const signature = crypto
     .createHash("sha256")
-    .update(ref + String(amountInCents) + "COP" + INTEGRITY)
+    .update(ref + String(bold ? r.total : amountInCents) + "COP" + secreto) // Bold firma en pesos; Wompi, en centavos
     .digest("hex");
 
   // ── Fijar los importes en el servidor ──────────────────────────────────
@@ -202,6 +206,7 @@ export default async (req) => {
       tipoDescuento: r.tipoDescuento,
       _serverLineas: r.lineas,
       _serverPriced: true,
+      _pasarela: bold ? "bold" : "wompi",
       _status: "pending",
       _savedAt: Date.now()
     });
@@ -217,6 +222,7 @@ export default async (req) => {
     currency: "COP",
     amountInCents,
     signature,
+    ...(bold ? { llave: llaveBold } : {}),
     resumen: {
       subtotal: r.subtotal,
       descuento: r.descuento,

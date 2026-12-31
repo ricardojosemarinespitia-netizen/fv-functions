@@ -10,7 +10,7 @@ import { RE_GUIA } from "../rastreo.js";
 export const ESTADOS = ["por_verificar", "pagado", "en_produccion", "despachado", "entregado", "cancelado"];
 export const VENDIDOS = ["pagado", "en_produccion", "despachado", "entregado"];
 export const CANALES = ["web", "whatsapp", "instagram", "feria", "directo", "otro"];
-export const MEDIOS = ["bancolombia", "llave", "nequi", "wompi", "efectivo", "otro"];
+export const MEDIOS = ["bancolombia", "llave", "nequi", "bold", "wompi", "efectivo", "otro"];
 export const CATEGORIAS_GASTO = ["infraestructura", "servicios", "materiales", "personal", "marketing", "otros"];
 export const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const RE_MES = /^20\d\d-(0[1-9]|1[0-2])$/;
