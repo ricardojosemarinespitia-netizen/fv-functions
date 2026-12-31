@@ -7,7 +7,7 @@ globalThis.fetch = async (u) => { throw new Error("RED BLOQUEADA: " + u); };
 const ORIGEN = "https://felipevergel.com", REF = "FV-1788187888658-JG258";
 const ENV = { RESEND_API_KEY: "re_falsa", BLACK_FRIDAY_ACTIVO: "false", URL: "https://fn.example" };
 const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(40, 1)]).toString("base64");
-const pedido = (x = {}) => ({ ref: REF, fullName: "Ana <b>Pérez</b>", email: "ana@example.com", phone: "3001234567", docId: "1", address: "Calle 10", city: "Bogotá", department: "Cundinamarca", deliveryMethod: "domicilio", paymentMethod: "whatsapp", formaPago: "transferencia", total: 506880, cart: [{ id: "bandeja-folia-hoja-xl", qty: 1, name: "Folia XL", color: "Ámbar", price: 1 }], ...x });
+const pedido = (x = {}) => ({ ref: REF, fullName: "Ana <b>Pérez</b>", email: "ana@example.com", phone: "3001234567", docId: "1", address: "Calle 10", city: "Bogotá", department: "Cundinamarca", deliveryMethod: "domicilio", paymentMethod: "whatsapp", formaPago: "transferencia", total: 505800, cart: [{ id: "bandeja-folia-hoja-xl", qty: 1, name: "Folia XL", color: "Ámbar", price: 1 }], ...x });
 const almacen = () => { const m = new Map(); return { m, get: async (k) => m.has(k) ? JSON.parse(m.get(k)) : null, setJSON: async (k, v) => { m.set(k, JSON.stringify(v)); } }; };
 const resend = (status = 200) => { const f = async (url, i) => { f.l.push({ url, h: i.headers, c: JSON.parse(i.body) }); return { ok: f.s < 300, status: f.s, json: async () => ({ id: "x" }), text: async () => "" }; }; f.l = []; f.s = status; return f; };
 const mandar = (d, p = pedido(), b = PNG, o = ORIGEN) => procesarTransferencia({ metodo: "POST", origen: o, ip: "1.1.1.1", tipoContenido: "application/json", cuerpo: JSON.stringify({ pedido: p, comprobante: { nombre: "x.png", base64: b } }) }, d);
@@ -18,11 +18,11 @@ async function prueba(n, f) { _reiniciarLimites(); try { await f(); console.log(
 
 await prueba("el 4 % sale del servidor y no toca el envío", () => {
   const r = recalcularPedido(validarPedido(pedido()).datos, ENV).datos;
-  assert.deepEqual([r.subtotal, r.discountAmount, r.shipping, r.total, r.discountCode, r.avisoTotalNavegador], [480000, 19200, 46080, 506880, "", null]);
+  assert.deepEqual([r.subtotal, r.discountAmount, r.shipping, r.total, r.discountCode, r.avisoTotalNavegador], [480000, 19200, 45000, 505800, "", null]);
 });
 await prueba("se suma al 10 % de primera compra, no a Black Friday, y sin transferencia no hay 4 %", () => {
   const cod = recalcularPedido(validarPedido(pedido({ discountCode: "FV10-ABCDEFG" })).datos, ENV, { circuloValido: true }).datos;
-  assert.deepEqual([cod.discountAmount, cod.discountCode, cod.shipping, cod.total], [65280, "FV10-ABCDEFG", 41472, 456192]);
+  assert.deepEqual([cod.discountAmount, cod.discountCode, cod.shipping, cod.total], [65280, "FV10-ABCDEFG", 45000, 459720]);
   assert.equal(recalcularPedido(validarPedido(pedido({ discountCode: "FV20-ABCDEFG" })).datos, ENV, { vipValido: true }).datos.discountAmount, 96000);
   const bf = recalcularPedido(validarPedido(pedido()).datos, { BLACK_FRIDAY_ACTIVO: "1", BLACK_FRIDAY_DESDE: "2026-01-01T00:00:00-05:00", BLACK_FRIDAY_HASTA: "2099-01-01T00:00:00-05:00" }).datos;
   assert.equal(bf.discountAmount, 0);
@@ -36,7 +36,7 @@ await prueba("recorrido completo: abrir no aprueba, el botón sí, y una sola ve
   assert.equal(d.fetchFn.l.length, 1);
   assert.match(c.subject, /aprueba la venta/); assert.ok(!c.to.includes("ana@example.com"));
   const adj = c.attachments.find((a) => a.content); assert.equal(adj.content, PNG); assert.match(adj.filename, /\.png$/);
-  assert.ok(!c.html.includes("<b>Pérez")); assert.match(c.html, /APROBAR VENTA/); assert.match(c.html, /506\.880/);
+  assert.ok(!c.html.includes("<b>Pérez")); assert.match(c.html, /APROBAR VENTA/); assert.match(c.html, /505\.800/);
   const t = /&t=([\w-]+)/.exec(c.text)[1];
   const g = await abrir(d, t); assert.equal(g.status, 200); assert.ok(!g.body.includes("<b>Pérez"));
   assert.equal(JSON.parse(d.store.m.get(REF)).estado, "por-revisar"); assert.equal(d.fetchFn.l.length, 1);

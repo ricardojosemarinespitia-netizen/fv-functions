@@ -88,14 +88,33 @@ export function precioFinal(lista, pct) {
   return Math.round(lista * (100 - pct) / 1000) * 10;
 }
 
-// Reglas de envio — copia EXACTA de calcShipping() en customer-info.html,
-// checkout.html y fvEnvio() de products.js. Se aplica sobre el subtotal YA
-// con descuentos.
-export function calcularEnvio(subtotal, metodo) {
-  if (metodo === "bucaramanga") return 0;
-  if (subtotal <= 180000) return Math.round(subtotal * 0.25);
-  if (subtotal <= 310000) return Math.round(subtotal * 0.15);
-  return Math.round(subtotal * 0.10);
+// Envio por VOLUMEN (30-dic-2026): cada pieza tiene un tamano (0 pequena,
+// 1 mediana, 2 grande, 3 extragrande). Se cobra completa la mas grande y un
+// valor menor por cada pieza adicional. Bucaramanga metropolitana: gratis.
+// Pieza nueva: agregar su id aqui Y en products.js de la web (window.FV_ENVIO); sin id cuenta como grande.
+export const ENVIO={
+  tarifa:[20000,30000,45000,85000],
+  extra:[5000,12000,20000,85000],
+  piezas:[
+    // PEQUEÑA
+    "lampara-caribe-brisa lampara-caribe-coral mini-lampara-caribe-marea florero-triptico florero-diptico mini-florero micro-vaso vaso-florero vaso-ondas mini-vaso-ondas solitario-circular solitario-guitarra solitario-teja porta-plantas-individual plato-postre plato-ensalada portavasos-cuadrados candelabro-arco candelabro-manta",
+    // MEDIANA
+    "lampara-caribe-marea aplique-caribe-marea bandeja-maxi-rect-ondas bandeja-hoja-midi-relieve centro-mesa-redondo-mosaico florero-alto-irregular florero-irregular-boca-ancha porta-plantas-doble porta-plantas-triple porta-matera porta-pasabocas-doble plato-cena pedestal-repostero centro-mesa-huella",
+    // GRANDE
+    "bandeja-hoja-maxi-irregular bandeja-hoja-jaspeada-xl centro-mesa-ovalado-franjas centro-mesa-ovalado-mosaico centro-mesa-conico-mosaico centro-mesa-conico-degrade centro-mesa-ovalado-hojas centro-mesa-conico-hojas centro-mesa-cuadrado-mosaico centro-mesa-ovalado-liso centro-mesa-conico-franjas centro-mesa-conico centro-mesa-marea centro-mesa-folia bandeja-vetas bandeja-folia-hoja centro-mesa-huella-xl batea-pliegues bandeja-folia-hoja-xl centro-mesa-esfera",
+    // EXTRAGRANDE
+    "lampara-triada"
+  ]
+};
+export function tamanoPieza(id){for(var t=0;t<4;t++)if((" "+ENVIO.piezas[t]+" ").indexOf(" "+id+" ")>=0)return t;return 2}
+export function calcularEnvio(items, metodo) {
+  if(metodo==="bucaramanga")return 0;
+  var mayor=-1,suma=0;
+  (items||[]).forEach(function(i){
+    var q=Math.floor(Number(i&&i.qty));if(!(q>=1))q=1;if(q>20)q=20;
+    var t=tamanoPieza(i&&i.id);if(t>mayor)mayor=t;suma+=ENVIO.extra[t]*q;
+  });
+  return mayor<0?0:suma-ENVIO.extra[mayor]+ENVIO.tarifa[mayor];
 }
 
 // Formato del codigo del Club: FV15-XXXXXXX (15% sobre el subtotal).
@@ -122,7 +141,7 @@ export const PCT_DESCUENTO = 0.15;
  *   - FV10 valido sin BF   -> precios de lista, descuento = 10 % del subtotal
  *   - FV10 valido con BF   -> precios BF, descuento 0 (el 15 % publico es mejor: el codigo NO se gasta)
  *   - sin codigo           -> precios BF si la campana esta activa, si no lista
- *  envio = sobre (subtotal - descuento); total = subtotal - descuento + envio
+ *  envio = por volumen de las piezas (calcularEnvio); total = subtotal - descuento + envio
  *  subtotalLista / descuentoBF son informativos (subtotalLista - descuentoBF = subtotal).
  */
 export function recalcularTotal(items, metodoEntrega, descuentoValido, bf = configBlackFriday(), opts = {}) {
@@ -162,7 +181,7 @@ export function recalcularTotal(items, metodoEntrega, descuentoValido, bf = conf
   const descuento = descuentoCodigo + descuentoTransf;
   const tipoDescuento = vip ? "vip" : circuloAplica ? "circulo" : codigoAplica ? "club" : pct > 0 ? "bf" : transfAplica ? "transferencia" : "ninguno";
   const subtotalConDescuento = subtotal - descuento;
-  const envio = calcularEnvio(subtotalConDescuento, metodoEntrega === "bucaramanga" ? "bucaramanga" : "domicilio");
+  const envio = calcularEnvio(lineas, metodoEntrega === "bucaramanga" ? "bucaramanga" : "domicilio");
   const total = subtotalConDescuento + envio;
 
   return {

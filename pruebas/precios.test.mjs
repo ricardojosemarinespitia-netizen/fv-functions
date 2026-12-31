@@ -3,7 +3,7 @@
 //  Uso (desde fv-functions):  node pruebas/precios.test.mjs [ruta/products.js] [ruta/sitio]
 //  Sin dependencias: node:assert + node:vm.
 //  CLIENTE: products.js real (fvPrecio, fvNormalizarCarrito, fvTotalesCarrito)
-//           + calcShipping() copiado TAL CUAL de customer-info.html y checkout.html.
+//           y fvEnvio() (tarifas por volumen).
 //  SERVIDOR: recalcularTotal() de lib/catalogo-precios.js (lo que firma wompi-sign).
 // ============================================================
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ const PRODUCTS_JS = process.argv[2] || path.join(SITIO, "products.js");
 // Relojes simulados: ON = viernes 27-nov-2026 01:00:00 (UTC-5) exacto;
 // PRE = un segundo antes (00:59:59). El cliente usa Date.now() del navegador
 // y el servidor el suyo: aqui se fuerzan los dos al mismo instante.
-const ON = Date.parse("2026-11-27T01:00:00-05:00");
+const ON = Date.parse(BF_DESDE);
 const PRE = ON - 1000;
 
 // ---------- CLIENTE ----------
@@ -35,13 +35,6 @@ function cargarCliente(bfOverride, ahora = ON) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(PRODUCTS_JS, "utf8") + "\n;globalThis.PRODUCTS=PRODUCTS;", ctx);
   if (bfOverride) Object.assign(ctx.FV_BF, bfOverride);
-  // calcShipping de las dos paginas, extraido del HTML real.
-  for (const [pagina, nombre] of [["customer-info.html", "envioCI"], ["checkout.html", "envioCO"]]) {
-    const html = fs.readFileSync(path.join(SITIO, pagina), "utf8");
-    const m = html.match(/function calcShipping\(subtotal,method\)\{[\s\S]*?\n\}/);
-    assert.ok(m, "no encontre calcShipping en " + pagina);
-    vm.runInContext(m[0].replace("function calcShipping", "globalThis." + nombre + "=function"), ctx);
-  }
   return ctx;
 }
 // fvResumen() de products.js: lo que usan customer-info.html y checkout.html.
@@ -49,9 +42,6 @@ function totalCliente(c, cart, metodo, codigo) {
   cart = c.fvNormalizarCarrito(JSON.parse(JSON.stringify(cart)));
   const cod = codigo === "vip" ? { code: "FV20-AB3CD7E", tipo: "vip" } : codigo === "circulo" ? { code: "FV10-AB3CD7E", tipo: "circulo" } : codigo ? { code: "FV15-ABC1234", tipo: "club" } : null;
   const r = c.fvResumen(cart, metodo, cod);
-  const base = r.subtotal - r.descuento;
-  assert.equal(c.envioCI(base, metodo), r.envio, "customer-info calcShipping distinto de fvEnvio");
-  assert.equal(c.envioCO(base, metodo), r.envio, "checkout calcShipping distinto de fvEnvio");
   return { subtotalLista: r.subtotalLista, descuentoBF: r.descuentoBF, subtotal: r.subtotal, descuento: r.descuento, envio: r.envio, total: r.total, codigoPago: r.codigoPago ? "si" : "no" };
 }
 function totalServidor(cart, metodo, codigo, bf) {
@@ -113,72 +103,32 @@ caso("sin codigo, BF off", [P("lampara-caribe-brisa")], "domicilio", false, "off
 caso("Bucaramanga gratis", [P("centro-mesa-marea", 2)], "bucaramanga", false);
 caso("Bucaramanga gratis + codigo BF off", [P("centro-mesa-marea")], "bucaramanga", true, "off");
 
-// 5. Bordes del envio sobre el subtotal YA descontado.
+// 5. Envio por VOLUMEN: valores exactos, y cliente = servidor pieza por pieza.
 {
+  const { calcularEnvio, ENVIO, tamanoPieza } = await import("../netlify/functions/lib/catalogo-precios.js");
   const c = cargarCliente();
-  const finales = c.PRODUCTS.map((p) => ({ id: p.id, f: c.fvPrecio(p).final }));
-  function buscar(objetivo, mayorQue) {
-    let mejor = null;
-    for (const a of finales) for (let qa = 1; qa <= 12; qa++) {
-      const s1 = a.f * qa;
-      if (mayorQue ? (s1 > objetivo && (!mejor || s1 < mejor.s)) : s1 === objetivo) { mejor = { s: s1, cart: [P(a.id, qa)] }; if (!mayorQue) return mejor; }
-      for (const b of finales) for (let qb = 1; qb <= 6; qb++) {
-        if (b.id === a.id) continue;
-        const s = s1 + b.f * qb;
-        if (mayorQue ? (s > objetivo && (!mejor || s < mejor.s)) : s === objetivo) { mejor = { s, cart: [P(a.id, qa), P(b.id, qb)] }; if (!mayorQue) return mejor; }
-      }
-    }
-    return mejor;
-  }
-  for (const borde of [180000, 310000]) {
-    const exacto = buscar(borde, false);
-    const encima = buscar(borde, true);
-    if (exacto) {
-      const r = caso("borde " + borde + " exacto (BF on)", exacto.cart, "domicilio", false);
-      assert.equal(r.subtotal, borde);
-      assert.equal(r.envio, Math.round(borde * (borde === 180000 ? 0.25 : 0.15)), "tramo mal aplicado en el borde");
-    } else {
-      // Con pct 15 y precios multiplos de $1.000 todo final es multiplo de $850:
-      // 180.000 y 310.000 no son alcanzables. Se prueba el carrito real mas
-      // cercano por DEBAJO (tramo inferior) y por encima (abajo).
-      let deb = null;
-      for (const a of finales) for (let qa = 1; qa <= 12; qa++) for (const b of finales) for (let qb = 0; qb <= 6; qb++) {
-        if (qb && b.id === a.id) continue;
-        const s = a.f * qa + b.f * qb;
-        if (s <= borde && (!deb || s > deb.s)) deb = { s, cart: qb ? [P(a.id, qa), P(b.id, qb)] : [P(a.id, qa)] };
-      }
-      const r = caso("borde " + borde + " -" + (borde - deb.s) + " (BF on)", deb.cart, "domicilio", false);
-      assert.equal(r.envio, Math.round(r.subtotal * (borde === 180000 ? 0.25 : 0.15)), "tramo mal aplicado bajo el borde");
-    }
-    const r2 = caso("borde " + borde + " +" + (encima.s - borde) + " (BF on)", encima.cart, "domicilio", false);
-    assert.equal(r2.envio, Math.round(r2.subtotal * (borde === 180000 ? 0.15 : 0.10)), "no salto de tramo por encima del borde");
-  }
-  // BF off: bordes exactos con precios de lista (2 x 90.000 = 180.000; 310.000).
-  caso("borde 180000 exacto (BF off)", [P("solitario-circular", 2)], "domicilio", false, "off");
-  caso("borde 310000 exacto (BF off)", [P("bandeja-hoja-maxi-irregular")], "domicilio", false, "off");
-  // Lista 310.000 con BF on cae a 263.500: el tramo lo pone el subtotal descontado.
-  const r3 = caso("lista 310000 -> final 263500 (BF on)", [P("bandeja-hoja-maxi-irregular")], "domicilio", false);
-  assert.equal(r3.envio, Math.round(263500 * 0.15));
-  // Codigo con BF off que baja 2 x 108.000 = 216.000 a 183.600: tramo 15 %.
-  caso("codigo baja de tramo (BF off)", [P("porta-plantas-individual", 2)], "domicilio", true, "off");
-}
-
-// 5b. Envio por funcion en los bordes exactos (subtotal arbitrario):
-//     calcShipping de las dos paginas = fvEnvio = calcularEnvio del servidor.
-{
-  const c = cargarCliente();
-  const { calcularEnvio } = await import("../netlify/functions/lib/catalogo-precios.js");
-  for (const s of [0, 10, 179990, 180000, 180010, 309990, 310000, 310010, 1674500]) for (const m of ["domicilio", "bucaramanga"]) {
-    const esperado = m === "bucaramanga" ? 0 : Math.round(s * (s <= 180000 ? 0.25 : s <= 310000 ? 0.15 : 0.10));
-    assert.equal(calcularEnvio(s, m), esperado, "servidor " + s + " " + m);
-    assert.equal(c.envioCI(s, m), esperado, "customer-info " + s + " " + m);
-    assert.equal(c.envioCO(s, m), esperado, "checkout " + s + " " + m);
-    assert.equal(c.fvEnvio(s, m), esperado, "products.js " + s + " " + m);
-  }
-  assert.equal(calcularEnvio(180000, "domicilio"), 45000);
-  assert.equal(calcularEnvio(180010, "domicilio"), 27002);
-  assert.equal(calcularEnvio(310000, "domicilio"), 46500);
-  assert.equal(calcularEnvio(310010, "domicilio"), 31001);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.FV_ENVIO)), ENVIO, "tarifas distintas entre web y servidor");
+  const ids = ENVIO.piezas.join(" ").split(" ");
+  assert.equal(new Set(ids).size, ids.length, "pieza repetida en dos tamanos");
+  assert.deepEqual([...ids].sort(), Object.keys(CATALOGO).sort(), "hay piezas sin tamano o de mas");
+  for (const id of ids) for (const q of [1, 2, 7, 25]) for (const m of ["domicilio", "bucaramanga"])
+    assert.equal(c.fvEnvio([{ id, qty: q }], m), calcularEnvio([{ id, qty: q }], m), id);
+  const E = (...l) => calcularEnvio(l.map(([id, qty]) => ({ id, qty })), "domicilio");
+  assert.equal(E(["micro-vaso", 1]), 20000);
+  assert.equal(E(["florero-irregular-boca-ancha", 1]), 30000);
+  assert.equal(E(["centro-mesa-marea", 1]), 45000);
+  assert.equal(E(["lampara-triada", 1]), 85000);
+  assert.equal(E(["lampara-triada", 2]), 170000);
+  assert.equal(E(["centro-mesa-marea", 3]), 85000);
+  assert.equal(E(["micro-vaso", 2], ["centro-mesa-marea", 1], ["florero-irregular-boca-ancha", 1]), 67000);
+  assert.equal(E(["lampara-triada", 1], ["micro-vaso", 1]), 90000);
+  assert.equal(E(["pieza-nueva-sin-tamano", 1]), 45000);
+  assert.equal(tamanoPieza("folia"), tamanoPieza("folia"));
+  assert.equal(calcularEnvio([], "domicilio"), 0);
+  assert.equal(calcularEnvio([{ id: "lampara-triada", qty: 3 }], "bucaramanga"), 0);
+  // El descuento no cambia el envio.
+  const r = caso("codigo no cambia el envio", [P("lampara-triada")], "domicilio", "circulo", "off");
+  assert.equal(r.envio, 85000); assert.equal(r.total, 1970000 * 0.9 + 85000);
   n++;
 }
 
@@ -204,8 +154,8 @@ caso("Bucaramanga gratis + codigo BF off", [P("centro-mesa-marea")], "bucaramang
   assert.equal(configBlackFriday({ BLACK_FRIDAY_ACTIVO: "0" }, ON).activo, false);
   assert.equal(configBlackFriday({ BLACK_FRIDAY_ACTIVO: "false" }, ON).activo, false);
   // Adelantar / retrasar con un solo valor por lado
-  assert.equal(configBlackFriday({ BLACK_FRIDAY_DESDE: "2026-11-26T00:00:00-05:00" }, PRE).activo, true);
-  assert.equal(cargarCliente({ desde: "2026-11-26T00:00:00-05:00" }, PRE).fvBFActivo(), true);
+  assert.equal(configBlackFriday({ BLACK_FRIDAY_DESDE: "2026-11-25T00:00:00-05:00" }, PRE).activo, true);
+  assert.equal(cargarCliente({ desde: "2026-11-25T00:00:00-05:00" }, PRE).fvBFActivo(), true);
   assert.equal(cargarCliente(null, ON).fvBFActivo(), true, "cliente a las 01:00:00");
   assert.equal(cargarCliente(null, PRE).fvBFActivo(), false, "cliente a las 00:59:59");
   n++;
